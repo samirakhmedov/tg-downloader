@@ -116,10 +116,20 @@ make init          # Full setup: clean, install, config-gen, db-gen, tidy
 make config-gen    # Regenerate Go code from Pkl config files
 make db-gen        # Regenerate Ent ORM code from schemas
 make build         # Build binary to build/tg-downloader
+make coverage      # Run tests with coverage over ./src/..., fail below 70%
 make run           # Clean, build, and run
 make clean         # Remove build artifacts, generated code, go.sum
 make tidy          # go mod tidy
 ```
+
+### Testing
+
+`make coverage` runs `go test -count=1 -coverpkg=./src/... ./...` and reads the total statement coverage. `-coverpkg=./src/...` is needed because the tests live under `test/`, so without it only the test packages would be measured instead of the code under `src/`. The target prints the total and exits non-zero when it is below the threshold.
+
+- `COVERAGE_THRESHOLD` (default `70`): minimum total percentage, for example `make coverage COVERAGE_THRESHOLD=80`.
+- `COVERAGE_PROFILE` (default `build/coverage.out`): where the profile is written; `build/` is gitignored.
+
+Before the first run, generate the code the tests import: `make config-gen` (fills `env/`) and `make db-gen` (fills `ent/`). The SQLite driver uses cgo, so a C compiler must be installed.
 
 ## Deployment
 
