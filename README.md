@@ -12,7 +12,7 @@ A Telegram bot for downloading media from popular social media platforms includi
 - **Group Management** — Activate/deactivate groups for media downloading with admin controls
 - **Context-Aware Commands** — Different command sets for direct messages vs group chats
 - **Type-Safe Configuration** — Apple Pkl for configuration with compile-time validation and template-based deployment
-- **Docker Support** — Multi-stage Docker build with health checks and resource limits
+- **Docker Support** — Multi-stage Docker build for arm64 and amd64 with a pinned PO Token server, health checks, resource limits and a non-root user
 - **One-Command Deployment** — VPS install script (`install.sh`) and local dev setup (`dev.sh`)
 - **PO Token Integration** — Automatic YouTube Proof-of-Origin token handling via bgutil plugin
 
@@ -149,6 +149,39 @@ systemctl restart tg-downloader.service    # Restart bot
 
 ### Docker
 
+Docker is an alternative to `install.sh`; production deployments stay on systemd. The stack has two services: `tg-downloader` (the bot) and `pot-server` (the bgutil PO Token server, only reachable on the compose network).
+
+#### Prerequisites
+
+Docker Engine with BuildKit and Docker Compose 2.20.2 or newer.
+
+#### Configuration
+
+```bash
+cp config/Example.pkl config/Config.pkl
+```
+
+Edit `config/Config.pkl` (it stays out of git). It must keep `amends "templates/TgDownloaderConfig.pkl"`. Set the token, bot name and admin user name as usual, plus these Docker values:
+
+| Key | Value in Docker |
+|---|---|
+| `cookiesFromBrowser` | Remove it or set it to `null` (the Example uses `"firefox"`; the container has no browser) |
+| `ytdlpExecutablePath` | `ytdlpExecutablePath = "/usr/local/bin/yt-dlp"` |
+| `galleryDlExecutablePath` | `galleryDlExecutablePath = "/usr/local/bin/gallery-dl"` |
+| `poTokenConfiguration` | `poTokenConfiguration { providerUrl = "http://pot-server:4416" }` |
+| `workerCount` | At most 10 |
+| `debug` | `debug = true` while testing (without it the app prints nothing but a panic) |
+| `galleryFallback` | Keep the `config/Example.pkl` value (`true`); gallery-dl is installed in the image |
+| `forceIPv4` | Keep the `config/Example.pkl` value (`true`) |
+
+The compose file mounts `config/Config.pkl` into the container. Check the configuration without starting the bot:
+
+```bash
+docker compose run --rm --no-deps tg-downloader pkl eval config/Config.pkl
+```
+
+#### Start, logs, stop
+
 ```bash
 # Build and start
 docker compose up -d --build
@@ -160,9 +193,47 @@ docker compose logs -f
 docker compose down
 ```
 
-Mount your own `Config.pkl` with your bot token — the default config uses placeholder values. The container includes yt-dlp and ffmpeg, runs as non-root, and has health checks built in.
+A wrong bot token makes the bot exit and restart repeatedly; look at the logs.
 
-Resource defaults: 2 CPU cores / 1 GB memory limit, 0.5 cores / 256 MB reserved.
+#### State
+
+The compose project is named `tg-downloader-stack` (set at the top of `docker-compose.yml`), so the named volume on the host is `tg-downloader-stack_tg-downloader-data`. Inside the stack it is `tg-downloader-data`, mounted at `/app/data`. The SQLite database `database.db` (plus `database.db-wal` and `database.db-shm`, WAL mode) lives there and survives `docker compose down`; `docker compose down -v` deletes it.
+
+#### Optional cookies
+
+To pass cookies to yt-dlp, put a Netscape-format `cookies.txt` next to `docker-compose.yml` (it is ignored by git) and uncomment the mount of `./cookies.txt` at `/run/cookies/cookies.txt:ro` in `docker-compose.yml`. The entrypoint copies it to a writable temporary location because yt-dlp rewrites the file.
+
+gallery-dl cookies belong in a `gallery-dl.conf` mounted at `/etc/gallery-dl.conf:ro`; the bot has no config key for them.
+
+#### Linux hosts
+
+The container runs as uid/gid `10001`. Files bind-mounted into the container (`config/Config.pkl`, `cookies.txt`) must be readable by that user, for example mode `0644`. A host directory used instead of the named volume for `/app/data` must be owned by `10001:10001`.
+
+#### Multi-arch
+
+The image supports arm64 and amd64. `docker compose build` builds natively on each host. From an Apple Silicon Mac an amd64 image can be cross-built (slower, the package steps are emulated):
+
+```bash
+docker buildx build --platform linux/amd64 -t tg-downloader:amd64 --load .
+```
+
+The separate tag `tg-downloader:amd64` keeps the native `tg-downloader:latest` image intact.
+
+#### Refresh yt-dlp and gallery-dl
+
+yt-dlp and gallery-dl are intentionally unpinned so that a rebuild picks up site fixes:
+
+```bash
+docker compose build --no-cache tg-downloader
+```
+
+#### Resource defaults
+
+2 CPU cores and 2 GB memory limit, 0.5 cores and 256 MB reserved, 1 GB tmpfs for `/tmp`, read-only root filesystem, all capabilities dropped.
+
+#### PO Token server security
+
+`pot-server` is only on the compose network. Never add a host port mapping for it: see GHSA-qpv9-8xfj-xx9m; Docker can bypass local firewalls. The image is pinned by digest; bump the image tag and the `BGUTIL_VERSION` build argument together. In Docker the yt-dlp plugin reads the server address from `/etc/yt-dlp.conf` (`youtubepot-bgutilhttp:base_url=http://pot-server:4416`), see the PO Token section below. The Docker stack uses bgutil 2.0.2, while `install.sh` stays on 1.3.1.
 
 ## Bot Commands
 
@@ -219,6 +290,7 @@ YouTube may require Proof-of-Origin tokens for downloads from certain IPs. The b
 - The bot performs periodic TCP health checks and logs status changes
 - If the PO Token server is unreachable, the bot continues operating — YouTube downloads may fail for some videos, but all other platforms work normally
 - `install.sh` restricts TCP 4416 to loopback with a systemd drop-in (`/etc/systemd/system/pot-server.service.d/localhost-only.conf`, iptables/ip6tables rules tagged `pot-server-localhost-only`, Docker chains untouched); the bgutil 1.3.1 server otherwise binds all interfaces
+- In Docker the yt-dlp plugin reaches the server through `/etc/yt-dlp.conf` (`youtubepot-bgutilhttp:base_url=http://pot-server:4416`); `providerUrl` is only used for the bot's TCP health check. Docker uses bgutil 2.0.2, while `install.sh` and `dev.sh` stay on 1.3.1 on purpose
 
 Both `install.sh` and `dev.sh` set up the PO Token server automatically. For manual setup, see the [bgutil-ytdlp-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) repo.
 

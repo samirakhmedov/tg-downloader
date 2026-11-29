@@ -1,72 +1,46 @@
-# =============================================================================
-# Docker Build Context Exclusions
-# =============================================================================
+# Repository metadata and tooling
+.git/
+.github/
+.claude/
+.tasks/
+.worktrees/
+.gitignore
+.DS_Store
+.idea/
+.vscode/
+.cursor/
 
-# Build artifacts
+# Generated in the image build from config/templates/ and ent/schema/
+env/
 build/
-*.exe
-*.dll
-*.so
-*.dylib
+ent/*
+!ent/schema
+!ent/generate.go
 
-# Test artifacts
-*.test
-*.out
-coverage.txt
-coverage.html
+# Secrets and per-host state: mounted at runtime, never baked into an image
+config/Config.pkl
+cookies.txt
+.env
+.env.*
+*.local
+*.pem
+*.key
 
-# Database files (should be mounted at runtime)
+# Runtime data
 *.db
 *.db-shm
 *.db-wal
 database.db*
-
-# Local binaries
-yt-dlp_macos
-yt-dlp_linux
-yt-dlp_windows*
-
-# Output and temp directories
 output/
 temp/
 
-# IDE and editor files
-.idea/
-.vscode/
-*.swp
-*.swo
-*~
-.DS_Store
-
-# Git
-.git/
-.gitignore
-
-# Documentation (not needed in container)
+# Not needed to build the image
 *.md
-!config/templates/*.md
 LICENSE
-
-# Other Dockerfiles (not needed in build context for main Dockerfile)
+test/
+Dockerfile
 Dockerfile.*
-
-# Local environment files
-.env
-.env.*
-*.local
-
-# Cookies (sensitive — mounted at runtime, not baked into image)
-cookies.txt
-
-# Cursor/Editor specific
-.cursor/
-.cursorignore
-
-# Go test cache and build cache
-.cache/
-
-# Generated files (will be regenerated in build)
-env/
-
-# Pkl evaluation output (regenerated during build)
-# Keep config/ but the env/ generated code is rebuilt
+docker-compose*.yml
+install.sh
+dev.sh
+Makefile

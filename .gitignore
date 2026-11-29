@@ -7,3 +7,4 @@ database.db
 config/Config.pkl
 !ent/schema/*.go
 !ent/generate.go
+cookies.txt
