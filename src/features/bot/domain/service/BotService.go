@@ -536,17 +536,8 @@ func (s *BotService) LoadResource(groupID int64, link string) (int, bool, error)
 	}
 
 	if !isSupported {
-		// Build error message with supported formats
-		var supportedFormats string
-		for i, linkPattern := range s.environment.CommandConfiguration.SupportedLinks {
-			if i > 0 {
-				supportedFormats += "\n"
-			}
-			supportedFormats += fmt.Sprintf("• %s: %s", linkPattern.Name, linkPattern.Example)
-		}
-
-		err := s.sendGroupMessage(groupID, fmt.Sprintf("❌ Unsupported video format. Supported formats:\n%s", supportedFormats))
-		return 0, false, err
+		// Links that match no supported pattern are ignored silently.
+		return 0, false, nil
 	}
 
 	// Send confirmation that processing started, get message ID for later updates
