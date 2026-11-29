@@ -75,7 +75,7 @@ class SupportedLinkPattern {
   /// Ordered format strategy chain for this platform (first success wins)
   strategies: Listing<FormatStrategy>(!isEmpty)
 
-  /// Platform-specific extractor arguments (e.g., "youtube:player_client=android_sdkless")
+  /// Platform-specific extractor arguments (e.g., "tiktok:api_hostname=api16-normal-c-useast1a.tiktokv.com")
   extractorArgs: Listing<String>
 
   /// Username for site authentication (passed as --username to yt-dlp)
@@ -83,6 +83,10 @@ class SupportedLinkPattern {
 
   /// Password for site authentication (passed as --password to yt-dlp)
   password: String?
+
+  /// Enable the gallery-dl fallback for this link when every yt-dlp strategy fails;
+  /// requires `galleryDlExecutablePath`
+  galleryFallback: Boolean = false
 }
 
 /// Command configuration for bot interactions
@@ -100,6 +104,9 @@ class CommandConfiguration {
 class CommonDownloaderConfiguration {
   /// Path to yt-dlp executable
   ytdlpExecutablePath: String(!isEmpty)
+
+  /// Path to gallery-dl executable; null or empty disables the gallery-dl fallback
+  galleryDlExecutablePath: String?
 
   /// Browser to extract cookies from for authentication (e.g., "chrome", "firefox", "safari")
   /// Leave empty to disable cookie extraction

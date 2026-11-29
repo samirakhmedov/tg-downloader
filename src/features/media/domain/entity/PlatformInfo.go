@@ -20,4 +20,7 @@ type PlatformInfo struct {
 
 	// Password for site authentication (optional, per-platform).
 	Password *string
+
+	// GalleryFallback is true when the matched link enables the gallery-dl fallback.
+	GalleryFallback bool
 }
