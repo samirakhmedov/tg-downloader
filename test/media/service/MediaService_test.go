@@ -485,6 +485,42 @@ func TestProcessTaskVideoOnlyRoute(t *testing.T) {
 	}
 }
 
+func TestProcessTaskMultiVideoRoute(t *testing.T) {
+	downloadMock := &mockDownloadRepository{
+		validateResult:   true,
+		validatePlatform: entity.PlatformInfo{Name: "Twitter/X"},
+		downloadResult:   &entity.DownloadResult{Success: true, FileName: "post #3.mp4", FileSize: 1024},
+		filesToCreate:    []string{"post #1.mp4", "post #2.mp4", "post #3.mp4"},
+	}
+	mediaUploadMock := &mockMediaUploadRepository{}
+
+	tasks := []*botEntity.Task{
+		{ID: 1, Link: "https://x.com/user/status/123", GroupIDs: []int64{100}, StatusMessageIDs: map[int64]int{100: 1}},
+	}
+	taskRepo := &mockTaskRepository{tasks: tasks}
+	cfg := newTestEnvWithWorkerCount(1)
+
+	svc := service.NewMediaService(cfg, taskRepo, downloadMock, mediaUploadMock, newTestLogger())
+	svc.StartWorkers()
+	svc.ScheduleAvailableTasks()
+
+	time.Sleep(500 * time.Millisecond)
+	svc.StopWorkers()
+
+	if mediaUploadMock.uploadAlbumCalls != 1 {
+		t.Errorf("expected 1 UploadAlbum call, got %d", mediaUploadMock.uploadAlbumCalls)
+	}
+	if len(mediaUploadMock.lastAlbumItems) != 3 {
+		t.Errorf("expected 3 album items, got %d", len(mediaUploadMock.lastAlbumItems))
+	}
+	if mediaUploadMock.uploadVideoCalls != 0 {
+		t.Errorf("expected 0 UploadVideo calls, got %d", mediaUploadMock.uploadVideoCalls)
+	}
+	if mediaUploadMock.uploadPhotoCalls != 0 {
+		t.Errorf("expected 0 UploadPhoto calls, got %d", mediaUploadMock.uploadPhotoCalls)
+	}
+}
+
 func TestProcessTaskNoFilesFailure(t *testing.T) {
 	downloadMock := &mockDownloadRepository{
 		validateResult:   true,

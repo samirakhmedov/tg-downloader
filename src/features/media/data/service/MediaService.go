@@ -257,7 +257,7 @@ func (s *MediaService) processTask(taskID int, link string, groupIDs []int64, st
 		}
 	}
 
-	if len(images) == 0 && len(videos) > 0 {
+	if len(images) == 0 && len(videos) == 1 {
 		s.logger.Debug(fmt.Sprintf("Routing task %d to video upload path", taskID))
 		for _, groupID := range groupIDs {
 			s.logger.Debug(fmt.Sprintf("Uploading video to group %d", groupID))
