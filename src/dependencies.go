@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 	"tg-downloader/ent"
 	"tg-downloader/env"
 	"tg-downloader/src/core"
@@ -67,7 +68,20 @@ func NewDatabase(cfg env.TGDownloader, logger *logger.Logger, lc fx.Lifecycle) *
 	return client
 }
 
+// newTokenRedactingWriter builds a stderr writer that masks the bot token. It lives at
+// file scope because NewBotAPI shadows the logger package with its parameter.
+func newTokenRedactingWriter(token string) *logger.RedactingWriter {
+	return logger.NewRedactingWriter(os.Stderr, token)
+}
+
 func NewBotAPI(cfg env.TGDownloader, lc fx.Lifecycle, logger *logger.Logger) *tgbotapi.BotAPI {
+	w := newTokenRedactingWriter(cfg.TelegramConfiguration.TgBotApiKey)
+	log.SetOutput(w)
+
+	if err := tgbotapi.SetLogger(log.New(w, "", log.LstdFlags)); err != nil {
+		logger.Error(fmt.Sprintf("Failed to set bot logger. Error: %s", err))
+	}
+
 	bot, err := tgbotapi.NewBotAPI(cfg.TelegramConfiguration.TgBotApiKey)
 
 	if err != nil {

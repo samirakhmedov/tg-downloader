@@ -2,15 +2,20 @@ package main
 
 import (
 	"context"
+	"log"
 	"os"
 	"os/signal"
 	"syscall"
 	"tg-downloader/src"
+	"tg-downloader/src/core/logger"
 
 	"go.uber.org/fx"
 )
 
 func main() {
+	// Keep the bot token out of every log line written through the std log package.
+	log.SetOutput(logger.NewRedactingWriter(os.Stderr))
+
 	app := fx.New(
 		fx.Provide(
 			src.NewBotConfiguration,
