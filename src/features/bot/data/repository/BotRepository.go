@@ -10,15 +10,29 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
+// TelegramAPI is the subset of the Telegram bot client used by BotRepository.
+type TelegramAPI interface {
+	Request(c tgbotapi.Chattable) (*tgbotapi.APIResponse, error)
+	Send(c tgbotapi.Chattable) (tgbotapi.Message, error)
+	GetChat(config tgbotapi.ChatInfoConfig) (tgbotapi.Chat, error)
+	GetUpdatesChan(config tgbotapi.UpdateConfig) tgbotapi.UpdatesChannel
+}
+
+var _ TelegramAPI = (*tgbotapi.BotAPI)(nil)
+
 type BotRepository struct {
 	environment      env.TGDownloader
-	botApi           *tgbotapi.BotAPI
+	botApi           TelegramAPI
 	converter        *converter.UpdateToBotEventConverter
 	commandConverter *converter.CommandToBotCommandConverter
 	chatConverter    *converter.ChatToChatInfoConverter
 }
 
 func NewBotRepository(environment env.TGDownloader, botApi *tgbotapi.BotAPI) *BotRepository {
+	return NewBotRepositoryWithAPI(environment, botApi)
+}
+
+func NewBotRepositoryWithAPI(environment env.TGDownloader, botApi TelegramAPI) *BotRepository {
 	return &BotRepository{
 		environment:      environment,
 		botApi:           botApi,
