@@ -1,10 +1,11 @@
 # Telegram Media Downloader Bot
 
-A Telegram bot for downloading media from popular social media platforms including Instagram, TikTok, YouTube, Twitter/X, and Reddit. Built with clean architecture principles using Go.
+A Telegram bot for downloading media from popular social media platforms including Instagram, TikTok, YouTube, Twitter/X, Pinterest, and Reddit. Built with clean architecture principles using Go.
 
 ## Features
 
-- **Multi-Platform Support** — Download videos and photos from Instagram, TikTok, YouTube, Twitter/X, Reddit, and anything else yt-dlp supports
+- **Multi-Platform Support** — Download videos and photos from Instagram, TikTok, YouTube, Twitter/X, Pinterest, Reddit, and anything else yt-dlp supports
+- **gallery-dl Fallback** — Optional second engine for multi-image posts (Pinterest, Instagram, Twitter/X, TikTok): used only after every yt-dlp strategy fails, per-file size limit enforced, results sent as albums
 - **Album Support** — Batch upload of multi-item posts (photos + videos) with automatic chunking (up to 10 items per album)
 - **Format Strategies** — Per-link cascading format fallback (best -> 720p -> worst) configurable in Pkl
 - **Concurrent Processing** — Worker pool with configurable worker count, polling interval, and retry logic
@@ -130,12 +131,14 @@ The `install.sh` script provides a complete 16-step production setup:
 sudo bash install.sh
 ```
 
-It installs all system dependencies (Go, Pkl, Node.js, yt-dlp, ffmpeg), creates a dedicated `tgbot` user, prompts for configuration, builds the bot, sets up systemd services for both the bot and PO Token server, and configures weekly yt-dlp auto-updates.
+It installs all system dependencies (Go, Pkl, Node.js, yt-dlp, gallery-dl, ffmpeg, iptables), creates a dedicated `tgbot` user, prompts for configuration, builds the bot, sets up systemd services for both the bot and PO Token server, and configures weekly yt-dlp auto-updates.
 
 **Update an existing installation:**
 ```bash
 sudo bash install.sh --update
 ```
+
+`--update` also backfills gallery-dl (when it is missing) and the PO Token localhost-only drop-in on existing installations.
 
 **Service management:**
 ```bash
@@ -187,11 +190,26 @@ Out of the box, the bot supports:
 
 - **Instagram** — Reels and Posts
 - **TikTok** — Short links (`vt.tiktok.com`) and full URLs
-- **YouTube** — Regular videos and Shorts
+- **YouTube** — Videos, Shorts, youtu.be and m.youtube.com links
 - **Twitter/X** — Via `vxtwitter.com`, `x.com`, or `twitter.com`
 - **Reddit** — With optional authentication for restricted content
+- **Pinterest** — pin.it short links and /pin/ links (image pins via gallery-dl, video pins via yt-dlp)
 
 Each platform has configurable format strategies (e.g., `best`, `best[height<=720]`, `worst`) that cascade on failure. Since the bot uses yt-dlp under the hood, any platform yt-dlp supports can be added by defining a new `supportedLinks` entry in the config.
+
+## gallery-dl Fallback
+
+[gallery-dl](https://github.com/mikf/gallery-dl) is an optional second download engine for multi-image posts. It is opt-in per link: set `galleryFallback = true` on a `supportedLinks` entry. The fallback runs only after every yt-dlp strategy for that link has failed.
+
+The engine itself is enabled by the path key `galleryDlExecutablePath` in `commonDownloaderConfiguration`. A null or empty value disables the fallback. `install.sh` installs gallery-dl through pipx with yt-dlp injected, so gallery-dl can hand video items to yt-dlp:
+
+```bash
+pipx install gallery-dl && pipx inject gallery-dl yt-dlp
+```
+
+The fallback reuses the existing keys `cookiesFromBrowser`, `forceIPv4`, the sleep keys (`sleepInterval`, `maxSleepInterval`) and `maxFileSizeMB`. Files above the size limit are not sent.
+
+Instagram and X may require a login. Cookies for those sites are configured in gallery-dl's own config (`~/.config/gallery-dl/config.json` or `/etc/gallery-dl.conf`); the bot has no cookies-file key for gallery-dl. Without them the gallery-dl attempt fails with an error for that link, and the bot keeps running.
 
 ## PO Token Server (YouTube)
 
@@ -200,6 +218,7 @@ YouTube may require Proof-of-Origin tokens for downloads from certain IPs. The b
 - The yt-dlp plugin auto-discovers the server at `http://127.0.0.1:4416`
 - The bot performs periodic TCP health checks and logs status changes
 - If the PO Token server is unreachable, the bot continues operating — YouTube downloads may fail for some videos, but all other platforms work normally
+- `install.sh` restricts TCP 4416 to loopback with a systemd drop-in (`/etc/systemd/system/pot-server.service.d/localhost-only.conf`, iptables/ip6tables rules tagged `pot-server-localhost-only`, Docker chains untouched); the bgutil 1.3.1 server otherwise binds all interfaces
 
 Both `install.sh` and `dev.sh` set up the PO Token server automatically. For manual setup, see the [bgutil-ytdlp-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) repo.
 
@@ -219,8 +238,8 @@ The bot uses [Apple Pkl](https://pkl-lang.org/) for type-safe configuration. Key
 |---------|---------|
 | `telegramConfiguration` | Bot token, name, update polling settings |
 | `authConfiguration` | Admin user list |
-| `commandConfiguration` | Command definitions, supported link patterns with format strategies |
-| `commonDownloaderConfiguration` | yt-dlp path, cookies, IPv4 forcing, sleep intervals, custom headers |
+| `commandConfiguration` | Command definitions, supported link patterns with format strategies and the per-link `galleryFallback` flag |
+| `commonDownloaderConfiguration` | yt-dlp path, gallery-dl path (`galleryDlExecutablePath`), cookies, IPv4 forcing, sleep intervals, custom headers |
 | `videoDownloaderConfiguration` | Output format, max file size, download/upload timeouts |
 | `workerConfiguration` | Worker count, polling interval, max retries |
 | `poTokenConfiguration` | PO Token server URL and health check interval |
