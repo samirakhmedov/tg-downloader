@@ -34,6 +34,11 @@ if ! pipx runpip yt-dlp show bgutil-ytdlp-pot-provider &>/dev/null 2>&1; then
     echo "[dev] Injecting bgutil PO Token plugin into yt-dlp environment..."
     pipx inject yt-dlp bgutil-ytdlp-pot-provider
 fi
+if ! pipx list 2>/dev/null | grep -q "package gallery-dl"; then
+    echo "[dev] Installing gallery-dl via pipx..."
+    pipx install gallery-dl
+    pipx inject gallery-dl yt-dlp
+fi
 
 # ---------------------------------------------------------------------------
 # Step 4 — Set up PO Token server (if not already cloned)
@@ -74,12 +79,14 @@ if [[ ! -f config/Config.pkl ]]; then
     done
 
     YTDLP_PATH="$(which yt-dlp)"
+    GALLERY_DL_PATH="$(which gallery-dl)"
 
     pkl eval \
         -p "botToken=${BOT_TOKEN}" \
         -p "adminUsername=${ADMIN_USERNAME}" \
         -p "botName=${BOT_NAME}" \
         -p "ytdlpPath=${YTDLP_PATH}" \
+        -p "galleryDlPath=${GALLERY_DL_PATH}" \
         config/InstallTemplate.pkl \
         -o config/Config.pkl
 

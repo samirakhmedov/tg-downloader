@@ -75,6 +75,7 @@ commandConfiguration {
                 new { name = "worst"; format = "worst" }
             }
             extractorArgs {}
+            galleryFallback = true
         }
         new {
             name = "TikTok"
@@ -86,6 +87,7 @@ commandConfiguration {
                 new { name = "worst"; format = "worst" }
             }
             extractorArgs {}
+            galleryFallback = true
         }
         new {
             name = "TikTok Full"
@@ -96,21 +98,25 @@ commandConfiguration {
                 new { name = "worst"; format = "worst" }
             }
             extractorArgs {}
+            galleryFallback = true
         }
+        // Format caps below are tuned for maxFileSizeMB = 50; lower them for a smaller limit
         new {
-            name = "YouTube Shorts"
-            pattern = "^https://(?:www\\.)?youtube\\.com/shorts/[A-Za-z0-9_-]+/?(?:\\?.*)?$"
+            name = "YouTube"
+            pattern = "^https://(?:(?:www|m|music)\\.)?youtube\\.com/(?:shorts/[A-Za-z0-9_-]{11}|watch\\?(?:[^#\\s]*&)?v=[A-Za-z0-9_-]{11})(?:[/?&#][^\\s]*)?$|^https://youtu\\.be/[A-Za-z0-9_-]{11}(?:[/?#][^\\s]*)?$"
             example = "EXAMPLE"
             strategies {
-                new { name = "best"; format = "b" }
-                new { name = "best 720p"; format = "best[height<=720]" }
-                new { name = "worst"; format = "worst" }
+                new { name = "1080p h264"; format = "bv*[vcodec^=avc1][height<=1080][filesize<?40M]+ba[ext=m4a][filesize<?8M]/b[vcodec^=avc1][ext=mp4]" }
+                new { name = "1080p any mp4"; format = "bv*[ext=mp4][height<=1080][filesize<?40M]+ba[ext=m4a][filesize<?8M]/b[ext=mp4]" }
+                new { name = "720p"; format = "bv*[vcodec^=avc1][height<=720][filesize<?40M]+ba[ext=m4a][filesize<?8M]/b[ext=mp4][height<=720]/bv*[height<=720]+ba/b[height<=720]" }
+                new { name = "480p"; format = "bv*[vcodec^=avc1][height<=480][filesize<?40M]+ba[ext=m4a][filesize<?8M]/b[ext=mp4][height<=480]/bv*[height<=480]+ba/b[height<=480]" }
+                new { name = "360p last resort"; format = "bv*[height<=360]+ba/b[height<=360]/w" }
             }
-            extractorArgs { "youtube:player_client=web" }
+            extractorArgs {}
         }
         new {
             name = "Twitter/X"
-            pattern = "^https://(?:www\\.)?(vxtwitter|x|twitter)\\.com/[A-Za-z0-9_]+/status/[0-9]+(?:\\?.*)?$"
+            pattern = "^https://(?:www\\.)?(vxtwitter|x|twitter)\\.com/[A-Za-z0-9_]+/status/[0-9]+(?:/(?:video|photo)/[0-9]+)?(?:\\?.*)?$"
             example = "EXAMPLE"
             strategies {
                 new { name = "best"; format = "b" }
@@ -118,6 +124,17 @@ commandConfiguration {
                 new { name = "worst"; format = "worst" }
             }
             extractorArgs {}
+            galleryFallback = true
+        }
+        new {
+            name = "Pinterest"
+            pattern = "^https://(?:pin\\.it/[A-Za-z0-9]+|(?:[a-z]{2,3}\\.)?pinterest\\.[a-z]{2,3}(?:\\.[a-z]{2})?/pin/(?:[^/?#]+--)?[0-9]+)/?(?:\\?.*)?$"
+            example = "EXAMPLE"
+            strategies {
+                new { name = "best"; format = "bv*+ba/b" }
+            }
+            extractorArgs {}
+            galleryFallback = true
         }
         // Any new formats...
     }
@@ -125,6 +142,9 @@ commandConfiguration {
 
 commonDownloaderConfiguration {
     ytdlpExecutablePath = "YT-DLP-PATH-FOR-DOWNLOAD"
+
+    // Path to gallery-dl (optional; remove or set null to disable the gallery-dl fallback)
+    galleryDlExecutablePath = "GALLERY-DL-PATH-FOR-DOWNLOAD"
 
     // Browser cookies for authentication (helps with TikTok, Instagram, etc.)
     cookiesFromBrowser = "firefox"
