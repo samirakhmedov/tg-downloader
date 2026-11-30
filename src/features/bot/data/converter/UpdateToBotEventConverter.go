@@ -36,6 +36,34 @@ type UpdateToBotEventCodec struct {
 }
 
 func (c *UpdateToBotEventCodec) Convert(source tgbotapi.Update) entity.BotEvent {
+	if source.InlineQuery != nil {
+		q := source.InlineQuery
+		_, link := c.extractLinkFromText(strings.TrimSpace(q.Query))
+		return entity.InlineQueryReceived{
+			QueryID:  q.ID,
+			UserID:   q.From.ID,
+			UserName: q.From.UserName,
+			Link:     link,
+		}
+	}
+
+	if source.ChosenInlineResult != nil {
+		r := source.ChosenInlineResult
+		if r.InlineMessageID == "" {
+			return nil
+		}
+		hasLink, link := c.extractLinkFromText(strings.TrimSpace(r.Query))
+		if !hasLink {
+			return nil
+		}
+		return entity.InlineResultChosen{
+			InlineMessageID: r.InlineMessageID,
+			UserID:          r.From.ID,
+			UserName:        r.From.UserName,
+			Link:            link,
+		}
+	}
+
 	if source.Message == nil {
 		return nil
 	}

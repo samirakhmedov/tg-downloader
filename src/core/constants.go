@@ -19,5 +19,7 @@ const (
 var (
 	BotAllowedUpdates = []string{
 		"message",
+		"inline_query",
+		"chosen_inline_result",
 	}
 )

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"tg-downloader/ent"
 	"tg-downloader/env"
@@ -13,10 +14,12 @@ import (
 	i "tg-downloader/src/features/bot/domain/repository"
 	"tg-downloader/src/features/bot/domain/service"
 	controller "tg-downloader/src/features/bot/interface"
+	inlineService "tg-downloader/src/features/inline/data/service"
 	mediaRepo "tg-downloader/src/features/media/data/repository"
 	mediaService "tg-downloader/src/features/media/data/service"
 	iMediaRepo "tg-downloader/src/features/media/domain/repository"
 	iMediaService "tg-downloader/src/features/media/domain/service"
+	"time"
 
 	potTokenRepo "tg-downloader/src/features/pottoken/data/repository"
 	iPotTokenRepo "tg-downloader/src/features/pottoken/domain/repository"
@@ -141,8 +144,17 @@ func NewMediaService(cfg env.TGDownloader, taskRepo i.ITaskRepository, downloadR
 	return mediaService.NewMediaService(cfg, taskRepo, downloadRepo, mediaUploadRepo, logger)
 }
 
-func NewBotController(botService service.IBotService, mediaSvc iMediaService.IMediaService, logger *logger.Logger) controller.IBotController {
-	return controller.NewBotController(botService, mediaSvc, logger)
+func NewInlineService(cfg env.TGDownloader, botApi *tgbotapi.BotAPI, downloadRepo iMediaRepo.IMediaDownloadRepository, logger *logger.Logger) *inlineService.InlineService {
+	// Dedicated client copy with the long upload timeout (the cache-chat upload can be large).
+	uploadClient := *botApi
+	uploadClient.Client = &http.Client{
+		Timeout: time.Duration(cfg.VideoDownloaderConfiguration.UploadTimeoutSeconds) * time.Second,
+	}
+	return inlineService.NewInlineService(cfg, &uploadClient, downloadRepo, logger)
+}
+
+func NewBotController(botService service.IBotService, mediaSvc iMediaService.IMediaService, inlineSvc *inlineService.InlineService, logger *logger.Logger) controller.IBotController {
+	return controller.NewBotController(botService, mediaSvc, logger).WithInlineHandler(inlineSvc)
 }
 
 // NewLoggerStrategies creates a list of logger strategies.

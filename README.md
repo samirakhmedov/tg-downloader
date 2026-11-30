@@ -16,6 +16,20 @@ A Telegram bot for downloading media from popular social media platforms includi
 - **One-Command Deployment** — VPS install script (`install.sh`) and local dev setup (`dev.sh`)
 - **PO Token Integration** — Automatic YouTube Proof-of-Origin token handling via bgutil plugin
 
+## Inline Mode
+
+Use the bot from any chat, even ones it was not added to: type `@yourbot <link>` and pick the
+"Download media" result. A placeholder is posted, then replaced with the downloaded photo/video.
+
+Setup:
+1. In @BotFather: `/setinline` (enable inline mode) and `/setinlinefeedback` → `Enabled` (100%).
+2. Set `telegramConfiguration.inlineCacheChatId` to a private chat the bot can post to (e.g. your own
+   DM with the bot, after sending it `/start`). Telegram cannot upload new files into inline messages,
+   so media is uploaded there once to obtain a `file_id`. Leave it unset to disable inline mode.
+3. Run `make config-gen` and restart.
+
+Limits: an inline message holds one media item, so multi-item posts send the first item only.
+
 ## Architecture
 
 The application follows clean architecture with domain-driven design:

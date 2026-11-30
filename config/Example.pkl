@@ -10,6 +10,10 @@ telegramConfiguration {
     updateLimit = 2
 
     botName = "example"
+
+    // Optional: enables inline mode (@bot <link> in any chat). Chat ID of a private chat
+    // the bot can post to; downloads are cached there to obtain file_ids.
+    // inlineCacheChatId = 123456789
 }
 
 authConfiguration {

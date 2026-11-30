@@ -52,6 +52,9 @@ func main() {
 			src.NewMediaUploadRepository,
 		),
 		fx.Provide(
+			src.NewInlineService,
+		),
+		fx.Provide(
 			src.NewPOTokenChecker,
 		),
 		fx.Provide(

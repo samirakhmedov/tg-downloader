@@ -110,3 +110,24 @@ type IgnoreCommand struct {
 }
 
 func (IgnoreCommand) isBotEvent() {}
+
+// InlineQueryReceived event for an inline query (@bot <text>) typed in any chat
+type InlineQueryReceived struct {
+	QueryID  string
+	UserID   int64
+	UserName string
+	Link     string // empty when the query contains no supported link
+}
+
+func (InlineQueryReceived) isBotEvent() {}
+
+// InlineResultChosen event for when the user picked the inline result and the
+// placeholder message was sent; the media must now replace it
+type InlineResultChosen struct {
+	InlineMessageID string
+	UserID          int64
+	UserName        string
+	Link            string
+}
+
+func (InlineResultChosen) isBotEvent() {}

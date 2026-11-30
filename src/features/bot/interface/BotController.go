@@ -14,7 +14,15 @@ type IBotController interface {
 	Dispose()
 }
 
+// IInlineHandler processes Telegram inline-mode events. It is optional: when no
+// handler is attached, inline events are ignored.
+type IInlineHandler interface {
+	HandleInlineQuery(event entity.InlineQueryReceived)
+	HandleInlineResultChosen(event entity.InlineResultChosen)
+}
+
 type BotController struct {
+	inline       IInlineHandler
 	service      service.IBotService
 	mediaService mediaService.IMediaService
 	logger       *logger.Logger
@@ -30,6 +38,12 @@ func NewBotController(service service.IBotService, mediaService mediaService.IMe
 	}
 
 	return controller
+}
+
+// WithInlineHandler attaches the inline-mode handler and returns the controller.
+func (c *BotController) WithInlineHandler(handler IInlineHandler) *BotController {
+	c.inline = handler
+	return c
 }
 
 func (c *BotController) Initialize() {
@@ -51,6 +65,19 @@ func (c *BotController) processEvents() {
 }
 
 func (c *BotController) handleEvent(event entity.BotEvent) {
+	switch e := event.(type) {
+	case entity.InlineQueryReceived:
+		if c.inline != nil {
+			c.inline.HandleInlineQuery(e)
+		}
+		return
+	case entity.InlineResultChosen:
+		if c.inline != nil {
+			c.inline.HandleInlineResultChosen(e)
+		}
+		return
+	}
+
 	c.updateCommands(event)
 	c.handleBusinessLogic(event)
 }

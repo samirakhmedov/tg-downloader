@@ -24,6 +24,13 @@ class TelegramConfiguration {
   /// Format: bot username without @ symbol (e.g., "mybotname")
   botName: String(!isEmpty)
 
+  /// Chat ID of a private chat (or channel) the bot can post to, used by inline mode.
+  /// Telegram cannot upload new files into an inline message, so downloaded media is first
+  /// uploaded here to obtain a file_id, then swapped into the inline message.
+  /// Leave unset to disable inline mode. Requires inline mode and inline feedback
+  /// (100%) to be enabled for the bot in @BotFather.
+  inlineCacheChatId: Int?
+
   /// Validates Telegram Bot API token format
   hidden isValid = (value) ->
       if (value == "")
