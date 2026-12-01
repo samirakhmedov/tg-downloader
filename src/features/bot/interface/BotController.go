@@ -135,6 +135,31 @@ func (c *BotController) handleBusinessLogic(event entity.BotEvent) {
 		c.service.HandleGroupError(e.GroupID, e.Message)
 	case entity.IgnoreCommand:
 		// Do nothing for ignored commands
+	case entity.InlineQueryReceived:
+		c.logger.Debug("Received inline query event")
+		err := c.service.HandleInlineQuery(e.QueryID, e.UserName, e.Link)
+		if err != nil {
+			c.logger.Error(fmt.Sprintf("HandleInlineQuery failed: %v", err))
+		}
+	case entity.InlineResultChosen:
+		c.logger.Debug("Received inline result chosen event")
+		canProcess, err := c.service.HandleInlineResultChosen(e.ResultID, e.InlineMessageID, e.UserName, e.Link)
+		if err != nil {
+			c.logger.Error(fmt.Sprintf("HandleInlineResultChosen failed: %v", err))
+			return
+		}
+		if !canProcess {
+			return
+		}
+		// Runs synchronously: every event is already handled in its own goroutine.
+		err = c.mediaService.ProcessInlineMedia(e.Link, e.InlineMessageID)
+		if err != nil {
+			c.logger.Error(fmt.Sprintf("ProcessInlineMedia failed: %v", err))
+			failureErr := c.service.HandleInlineMediaFailure(e.InlineMessageID, err.Error())
+			if failureErr != nil {
+				c.logger.Error(fmt.Sprintf("HandleInlineMediaFailure failed: %v", failureErr))
+			}
+		}
 	default:
 		// Unknown event type - log it but don't crash
 		_ = e
@@ -174,6 +199,22 @@ func (c *BotController) handleMediaEvent(event mediaEntity.MediaEvent) {
 			c.logger.Error(fmt.Sprintf("HandleMediaProcessFailure failed: %v", err))
 		} else {
 			c.logger.Debug("HandleMediaProcessFailure completed successfully")
+		}
+	case mediaEntity.MediaInlineReady:
+		c.logger.Debug("Received inline media ready event")
+		err := c.service.HandleInlineMediaReady(e.InlineMessageID, e.Link, e.FileID, entity.CachedMediaKind(e.Kind))
+		if err != nil {
+			c.logger.Error(fmt.Sprintf("HandleInlineMediaReady failed: %v", err))
+		} else {
+			c.logger.Debug("HandleInlineMediaReady completed successfully")
+		}
+	case mediaEntity.MediaInlineFailure:
+		c.logger.Debug("Received inline media failure event")
+		err := c.service.HandleInlineMediaFailure(e.InlineMessageID, e.ErrorMessage)
+		if err != nil {
+			c.logger.Error(fmt.Sprintf("HandleInlineMediaFailure failed: %v", err))
+		} else {
+			c.logger.Debug("HandleInlineMediaFailure completed successfully")
 		}
 	default:
 		c.logger.Warn(fmt.Sprintf("Unknown media event type: %T", e))
