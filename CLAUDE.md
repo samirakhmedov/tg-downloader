@@ -1,117 +1,79 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository. It is a short guide; the detail lives in `docs/`.
 
-## Development Commands
+## Commands
 
-### Setup and Configuration
 ```bash
-make init              # Complete setup: clean, install, config-gen, go mod tidy
-make config-gen        # Generate Go code from Pkl config files
-make install           # Download Go dependencies
-```
-
-### Build and Run
-```bash
+make init              # Full setup: clean, install, config-gen, db-gen, tidy
+make db-gen            # Generate the Ent client (go generate ./ent)
+make tidy              # go mod tidy
+make config-gen        # Generate Go config code from Pkl (needs config/Config.pkl)
+make install           # Download and tidy Go modules
 make build             # Build binary to build/tg-downloader
-make run               # Clean, build, and run the application
-make clean             # Remove build artifacts and generated files
+make coverage          # Run tests with coverage of ./src/..., fail below COVERAGE_THRESHOLD (default 70)
+make run               # Clean build/, build, and run the application
+make clean             # Remove build/ and env/
+go test -race ./test/...   # Run the tests
 ```
 
-### Direct Go Commands
-```bash
-go build -o build/tg-downloader .  # Build binary
-go mod tidy                        # Clean up dependencies
-```
+## Stack
 
-## Architecture Overview
+- Go 1.25.1 with `go-telegram-bot-api/v5`.
+- Uber FX for dependency injection.
+- SQLite through the Ent ORM. The database is a SQLite file, not in memory: driver `sqlite3`, DSN `file:database.db?_fk=1&_journal_mode=WAL` (`src/core/constants.go`). The file is `database.db` in the working directory and `/app/data/database.db` in Docker.
+- Apple Pkl for type-safe configuration.
+- yt-dlp and gallery-dl for downloads.
 
-This is a Telegram bot application for file downloading with clean architecture principles:
+## Layout
 
-### Core Technology Stack
-- **Go 1.25.1** with Telegram Bot API (`go-telegram-bot-api/v5`)
-- **Dependency Injection** using Uber FX framework
-- **Database** SQLite with Ent ORM (in-memory by default)
-- **Configuration** Apple Pkl for type-safe config generation
-
-### Project Structure
 ```
 src/
-├── core/                    # Constants and core utilities
-├── features/bot/            # Bot feature implementation
-│   ├── interface/           # Controllers (entry points)
-│   ├── domain/              # Business logic layer
-│   │   ├── entity/          # Domain entities and events
-│   │   ├── service/         # Business logic services
-│   │   └── repository/      # Repository interfaces
-│   └── data/                # Data layer implementation
-│       ├── repository/      # Repository implementations
-│       └── converter/       # Data conversion logic
-├── dependencies.go          # FX dependency injection setup
-└── start.go                 # Application startup logic
-
-config/
-├── Config.pkl               # Main configuration file
-└── templates/               # Pkl configuration templates
-
-ent/                         # Ent ORM generated code
-env/                         # Generated Go code from Pkl configs
+├── core/                # constants.go, converter.go, inline.go, link.go, logger/
+├── features/
+│   ├── bot/             # Telegram polling, commands, groups, inline queries (domain/, data/, interface/)
+│   ├── media/           # Download and upload, inline download queue (domain/, data/)
+│   ├── pottoken/        # Reachability check of the PO token server (domain/, data/)
+│   └── system/          # Server load information (domain/, data/)
+├── dependencies.go      # FX constructors
+└── start.go             # StartBot lifecycle hook
+config/                  # Example.pkl and templates/ tracked; Config.pkl ignored, never committed
+ent/schema/              # Ent schemas (tracked, with ent/generate.go); the rest of ent/ is generated and ignored
+env/                     # Generated from Pkl by make config-gen, ignored
+test/<area>/<layer>/     # Tests, named <Subject>_test.go
 ```
 
-### Dependency Injection Flow
-The application uses Uber FX for dependency injection in `main.go`:
-1. **NewBotConfiguration** → Loads Pkl config from `config/Config.pkl`
-2. **NewBotAPI** → Creates Telegram Bot API client
-3. **NewDatabase** → Sets up SQLite + Ent ORM with migrations
-4. **NewBotRepository** → Creates main bot repository (Telegram API interactions)
-5. **NewBotCacheRepository** → Creates cache repository (database operations)
-6. **NewBotService** → Business logic service with command filtering
-7. **NewBotController** → Event processing controller
-8. **StartBot** → Lifecycle management and event processing startup
+The constructors live in `src/dependencies.go`; the startup order is described in `docs/architecture.md`.
 
-### Event-Driven Architecture
-The bot operates on an event-driven model:
-- **BotEvents** channel receives Telegram updates
-- **UpdateToBotEventConverter** transforms Telegram updates to domain events
-- **BotController** processes events with command updates and business logic separation
-- **BotService** handles business logic with admin validation and context-aware messaging
+## Conventions
 
-### Key Domain Concepts
+- Interfaces are prefixed with `I` (`IBotService`, `IBotRepository`).
+- Converters implement `core.Converter[From, To]`.
+- `BotEvent` and the media events are sealed interfaces.
+- Ids are int64 to match Telegram.
+- Commands are scoped per chat type (direct or group) and per access level (`user` or `admin`); see `docs/commands.md`.
+- Generated code (`env/`, generated `ent/`) is never committed; regenerate it with `make config-gen` and `make db-gen`.
 
-#### Command System
-- **Context-aware commands**: Different command sets for direct messages vs group chats
-- **Access levels**: User vs Admin permissions (defined in `env/accesslevel`)
-- **Dynamic command updates**: Commands are updated per-user to avoid conflicts between admin/user commands in the same group
-- **Scoped commands**:
-  - Direct: `/a` (getAllGroups), `/l` (getServerLoad), `/d` (deleteGroup), `/i` (getBotCommands)
-  - Group: `/a` (activateGroup), `/d` (deactivateGroup), `/l` (loadResource), `/i` (getBotCommands)
+## Inline mode
 
-#### Group Management
-- **Activation/Deactivation**: Admins can activate/deactivate groups within group chats
-- **Deletion**: Admins can delete groups via private chat with bot
-- **Listing**: Admins can list all managed groups via private chat
+- Admin only; one supported link per query; a single video or photo.
+- A link cached within 30 days (`core.MediaCacheTTL`) is offered directly; otherwise a "Downloading..." placeholder appears and the media is downloaded.
+- Needs `cacheChatId` in the configuration. Events: `InlineQueryReceived`, `InlineResultChosen`. Cache table: `MediaCache`.
+- Details: `docs/commands.md#inline-mode` and `docs/configuration.md#inline-mode-and-botfather-setup`.
 
-#### Repository Pattern
-- **IBotRepository**: Telegram API operations (messaging, admin checks, command setting)
-- **IBotCacheRepository**: Database operations for group management
-- Both use int64 for IDs to match Telegram's ID format
+## Docker
 
-### Configuration Management
-The application uses Apple Pkl for type-safe configuration:
-- **config/Config.pkl** defines bot settings, commands, and admin users
-- **make config-gen** regenerates Go code from Pkl files
-- Generated code appears in `env/` directory
-- Configuration includes command mappings, access levels, and bot API settings
+- The compose project is `tg-downloader-stack` with the services `tg-downloader` and `pot-server`.
+- `pot-server` is exposed to the compose network only (port 4416) and is never published.
+- Setup, updates and backups: `docs/deployment.md`.
 
-### Error Handling Pattern
-- **ErrorDirect/ErrorGroup events** for structured error messaging
-- **Context-aware error handling**: Errors sent to appropriate chat (direct vs group)
-- Service methods return errors that are converted to user-friendly messages
+## Docs
 
-### Testing and Development
-- Database runs in-memory mode by default (`DatabaseSource` in core/Constants.go)
-- Debug mode can be enabled via Pkl configuration
-- Bot gracefully handles shutdown signals (SIGTERM, SIGINT)
+- `docs/architecture.md`: layers, startup, event and inline flow, data model, local development.
+- `docs/commands.md`: commands and inline mode.
+- `docs/configuration.md`: configuration keys and BotFather setup.
+- `docs/deployment.md`: Docker deployment.
+
 <!-- harness:begin -->
 ## Harness
 This project uses the harness plugin from the claude-harness marketplace.
