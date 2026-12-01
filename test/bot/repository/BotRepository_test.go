@@ -623,3 +623,387 @@ func TestGetChatInfo_Error(t *testing.T) {
 		t.Errorf("chat info = %+v, want nil", info)
 	}
 }
+
+const (
+	inlineTestLink     = "https://example.com/watch?v=abc"
+	inlineTestFileID   = "BAADBAADfile-id"
+	inlineTestQueryID  = "query-1"
+	inlineTestInlineID = "inline-msg-1"
+)
+
+func requireInlineConfig(t *testing.T, fake *fakeTelegramAPI) tgbotapi.InlineConfig {
+	t.Helper()
+
+	reqs := fake.recordedRequests()
+	if len(reqs) != 1 {
+		t.Fatalf("Request calls = %d, want 1", len(reqs))
+	}
+	cfg, ok := reqs[0].(tgbotapi.InlineConfig)
+	if !ok {
+		t.Fatalf("request type = %T, want tgbotapi.InlineConfig", reqs[0])
+	}
+	if !cfg.IsPersonal {
+		t.Error("IsPersonal = false, want true")
+	}
+	if cfg.CacheTime != core.InlineCacheTimeSeconds {
+		t.Errorf("CacheTime = %d, want %d", cfg.CacheTime, core.InlineCacheTimeSeconds)
+	}
+	if cfg.CacheTime != 1 {
+		t.Errorf("CacheTime = %d, want 1", cfg.CacheTime)
+	}
+	if len(fake.recordedSent()) != 0 {
+		t.Error("Send must not be used for answering inline queries")
+	}
+	return cfg
+}
+
+func TestReceiveEvents_InlineAllowedUpdates(t *testing.T) {
+	repo, fake := newTestRepo(t, nil)
+
+	events := repo.ReceiveEvents()
+	fake.updates <- directUpdate(42, "alice", "/start")
+	receiveEvent(t, events)
+
+	configs := fake.recordedUpdateConfigs()
+	if len(configs) != 1 {
+		t.Fatalf("GetUpdatesChan calls = %d, want 1", len(configs))
+	}
+	want := []string{"message", "inline_query", "chosen_inline_result"}
+	if !reflect.DeepEqual(configs[0].AllowedUpdates, want) {
+		t.Errorf("AllowedUpdates = %v, want %v", configs[0].AllowedUpdates, want)
+	}
+}
+
+func TestAnswerInlineQuery_InlinePlaceholder(t *testing.T) {
+	repo, fake := newTestRepo(t, nil)
+	id := core.InlineResultID(core.InlineResultPlaceholderPrefix, inlineTestLink)
+
+	err := repo.AnswerInlineQuery(inlineTestQueryID, []entity.InlineResult{{
+		ID:    id,
+		Kind:  entity.InlineResultKindPlaceholder,
+		Title: "Download video",
+		Text:  core.InlinePlaceholderText,
+		Link:  inlineTestLink,
+	}})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cfg := requireInlineConfig(t, fake)
+	if cfg.InlineQueryID != inlineTestQueryID {
+		t.Errorf("InlineQueryID = %q, want %q", cfg.InlineQueryID, inlineTestQueryID)
+	}
+	if len(cfg.Results) != 1 {
+		t.Fatalf("Results = %d, want 1", len(cfg.Results))
+	}
+	article, ok := cfg.Results[0].(tgbotapi.InlineQueryResultArticle)
+	if !ok {
+		t.Fatalf("result type = %T, want tgbotapi.InlineQueryResultArticle", cfg.Results[0])
+	}
+	if !strings.HasPrefix(article.ID, "dl:") {
+		t.Errorf("ID = %q, want prefix %q", article.ID, "dl:")
+	}
+	if len(article.ID) != 35 {
+		t.Errorf("ID length = %d, want 35", len(article.ID))
+	}
+	if suffix := strings.TrimPrefix(article.ID, "dl:"); strings.Trim(suffix, "0123456789abcdef") != "" {
+		t.Errorf("ID suffix %q is not lower-case hex", suffix)
+	}
+	if article.ID != id {
+		t.Errorf("ID = %q, want %q", article.ID, id)
+	}
+	if article.Title != "Download video" {
+		t.Errorf("Title = %q, want %q", article.Title, "Download video")
+	}
+	if article.ReplyMarkup == nil {
+		t.Fatal("ReplyMarkup is nil")
+	}
+	rows := article.ReplyMarkup.InlineKeyboard
+	if len(rows) != 1 || len(rows[0]) != 1 {
+		t.Fatalf("keyboard = %+v, want one row with one button", rows)
+	}
+	button := rows[0][0]
+	if button.Text != "Source" {
+		t.Errorf("button text = %q, want %q", button.Text, "Source")
+	}
+	if button.URL == nil || *button.URL != inlineTestLink {
+		t.Errorf("button URL = %v, want %q", button.URL, inlineTestLink)
+	}
+}
+
+func TestAnswerInlineQuery_InlineEmpty(t *testing.T) {
+	tests := []struct {
+		name    string
+		results []entity.InlineResult
+	}{
+		{"nil slice", nil},
+		{"empty slice", []entity.InlineResult{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, fake := newTestRepo(t, nil)
+			if err := repo.AnswerInlineQuery(inlineTestQueryID, tt.results); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			cfg := requireInlineConfig(t, fake)
+			if notNil := cfg.Results != nil; !notNil || len(cfg.Results) != 0 {
+				t.Errorf("Results = %#v, want a non-nil empty slice", cfg.Results)
+			}
+			if cfg.InlineQueryID != inlineTestQueryID {
+				t.Errorf("InlineQueryID = %q, want %q", cfg.InlineQueryID, inlineTestQueryID)
+			}
+		})
+	}
+}
+
+func TestAnswerInlineQuery_InlineCachedVideo(t *testing.T) {
+	repo, fake := newTestRepo(t, nil)
+	id := core.InlineResultID(core.InlineResultCachedPrefix, inlineTestLink)
+
+	err := repo.AnswerInlineQuery(inlineTestQueryID, []entity.InlineResult{{
+		ID:     id,
+		Kind:   entity.InlineResultKindCachedVideo,
+		Title:  "Cached video",
+		FileID: inlineTestFileID,
+	}})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cfg := requireInlineConfig(t, fake)
+	if len(cfg.Results) != 1 {
+		t.Fatalf("Results = %d, want 1", len(cfg.Results))
+	}
+	video, ok := cfg.Results[0].(tgbotapi.InlineQueryResultCachedVideo)
+	if !ok {
+		t.Fatalf("result type = %T, want tgbotapi.InlineQueryResultCachedVideo", cfg.Results[0])
+	}
+	if video.VideoID != inlineTestFileID {
+		t.Errorf("VideoID = %q, want %q", video.VideoID, inlineTestFileID)
+	}
+	if video.ID != id {
+		t.Errorf("ID = %q, want %q", video.ID, id)
+	}
+	if video.Title != "Cached video" {
+		t.Errorf("Title = %q, want %q", video.Title, "Cached video")
+	}
+	if video.ReplyMarkup != nil {
+		t.Errorf("ReplyMarkup = %+v, want nil", video.ReplyMarkup)
+	}
+}
+
+func TestAnswerInlineQuery_InlineCachedPhoto(t *testing.T) {
+	repo, fake := newTestRepo(t, nil)
+	id := core.InlineResultID(core.InlineResultCachedPrefix, inlineTestLink)
+
+	err := repo.AnswerInlineQuery(inlineTestQueryID, []entity.InlineResult{{
+		ID:     id,
+		Kind:   entity.InlineResultKindCachedPhoto,
+		FileID: inlineTestFileID,
+	}})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cfg := requireInlineConfig(t, fake)
+	if len(cfg.Results) != 1 {
+		t.Fatalf("Results = %d, want 1", len(cfg.Results))
+	}
+	photo, ok := cfg.Results[0].(tgbotapi.InlineQueryResultCachedPhoto)
+	if !ok {
+		t.Fatalf("result type = %T, want tgbotapi.InlineQueryResultCachedPhoto", cfg.Results[0])
+	}
+	if photo.PhotoID != inlineTestFileID {
+		t.Errorf("PhotoID = %q, want %q", photo.PhotoID, inlineTestFileID)
+	}
+	if photo.ID != id {
+		t.Errorf("ID = %q, want %q", photo.ID, id)
+	}
+	if photo.ReplyMarkup != nil {
+		t.Errorf("ReplyMarkup = %+v, want nil", photo.ReplyMarkup)
+	}
+}
+
+func TestAnswerInlineQuery_InlineError(t *testing.T) {
+	repo, fake := newTestRepo(t, nil)
+	wantErr := errors.New("request failed")
+	fake.requestErr = wantErr
+
+	err := repo.AnswerInlineQuery(inlineTestQueryID, []entity.InlineResult{{
+		ID:     "cm:x",
+		Kind:   entity.InlineResultKindCachedPhoto,
+		FileID: inlineTestFileID,
+	}})
+	if !errors.Is(err, wantErr) {
+		t.Errorf("error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestAnswerInlineQuery_InlineUnknownKind(t *testing.T) {
+	tests := []struct {
+		name string
+		kind entity.InlineResultKind
+	}{
+		{"zero value", ""},
+		{"invalid kind", entity.InlineResultKind("bogus")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, fake := newTestRepo(t, nil)
+			err := repo.AnswerInlineQuery(inlineTestQueryID, []entity.InlineResult{{ID: "x", Kind: tt.kind}})
+			if err == nil {
+				t.Error("expected an error for an unknown result kind")
+			}
+			if reqs := fake.recordedRequests(); len(reqs) != 0 {
+				t.Errorf("Request calls = %d, want 0", len(reqs))
+			}
+		})
+	}
+}
+
+func requireInlineEdit[T any](t *testing.T, fake *fakeTelegramAPI) T {
+	t.Helper()
+
+	reqs := fake.recordedRequests()
+	if len(reqs) != 1 {
+		t.Fatalf("Request calls = %d, want 1", len(reqs))
+	}
+	edit, ok := reqs[0].(T)
+	if !ok {
+		t.Fatalf("request type = %T, want %T", reqs[0], edit)
+	}
+	if len(fake.recordedSent()) != 0 {
+		t.Error("Send must not be used for editing inline messages")
+	}
+	return edit
+}
+
+func requireInlineBaseEdit(t *testing.T, base tgbotapi.BaseEdit) {
+	t.Helper()
+
+	if base.InlineMessageID != inlineTestInlineID {
+		t.Errorf("InlineMessageID = %q, want %q", base.InlineMessageID, inlineTestInlineID)
+	}
+	if base.ChatID != 0 {
+		t.Errorf("ChatID = %d, want 0", base.ChatID)
+	}
+	if base.MessageID != 0 {
+		t.Errorf("MessageID = %d, want 0", base.MessageID)
+	}
+	if base.ReplyMarkup != nil {
+		t.Errorf("ReplyMarkup = %+v, want nil", base.ReplyMarkup)
+	}
+}
+
+func TestEditInlineMedia_InlineVideo(t *testing.T) {
+	repo, fake := newTestRepo(t, nil)
+
+	err := repo.EditInlineMedia(inlineTestInlineID, entity.InlineMedia{FileID: inlineTestFileID, Kind: entity.CachedMediaKindVideo})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	edit := requireInlineEdit[tgbotapi.EditMessageMediaConfig](t, fake)
+	requireInlineBaseEdit(t, edit.BaseEdit)
+	video, ok := edit.Media.(tgbotapi.InputMediaVideo)
+	if !ok {
+		t.Fatalf("media type = %T, want tgbotapi.InputMediaVideo", edit.Media)
+	}
+	if video.Media != tgbotapi.FileID(inlineTestFileID) {
+		t.Errorf("Media = %v, want %v", video.Media, tgbotapi.FileID(inlineTestFileID))
+	}
+	if !video.SupportsStreaming {
+		t.Error("SupportsStreaming = false, want true")
+	}
+	if video.Caption != "" {
+		t.Errorf("Caption = %q, want empty", video.Caption)
+	}
+	if video.ParseMode != "" {
+		t.Errorf("ParseMode = %q, want empty", video.ParseMode)
+	}
+}
+
+func TestEditInlineMedia_InlinePhoto(t *testing.T) {
+	repo, fake := newTestRepo(t, nil)
+
+	err := repo.EditInlineMedia(inlineTestInlineID, entity.InlineMedia{FileID: inlineTestFileID, Kind: entity.CachedMediaKindPhoto})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	edit := requireInlineEdit[tgbotapi.EditMessageMediaConfig](t, fake)
+	requireInlineBaseEdit(t, edit.BaseEdit)
+	photo, ok := edit.Media.(tgbotapi.InputMediaPhoto)
+	if !ok {
+		t.Fatalf("media type = %T, want tgbotapi.InputMediaPhoto", edit.Media)
+	}
+	if photo.Media != tgbotapi.FileID(inlineTestFileID) {
+		t.Errorf("Media = %v, want %v", photo.Media, tgbotapi.FileID(inlineTestFileID))
+	}
+	if photo.Caption != "" {
+		t.Errorf("Caption = %q, want empty", photo.Caption)
+	}
+	if photo.ParseMode != "" {
+		t.Errorf("ParseMode = %q, want empty", photo.ParseMode)
+	}
+}
+
+func TestEditInlineMedia_InlineError(t *testing.T) {
+	repo, fake := newTestRepo(t, nil)
+	wantErr := errors.New("request failed")
+	fake.requestErr = wantErr
+
+	err := repo.EditInlineMedia(inlineTestInlineID, entity.InlineMedia{FileID: inlineTestFileID, Kind: entity.CachedMediaKindVideo})
+	if !errors.Is(err, wantErr) {
+		t.Errorf("error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestEditInlineMedia_InlineUnknownKind(t *testing.T) {
+	tests := []struct {
+		name string
+		kind entity.CachedMediaKind
+	}{
+		{"zero value", ""},
+		{"invalid kind", entity.CachedMediaKind("bogus")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, fake := newTestRepo(t, nil)
+			err := repo.EditInlineMedia(inlineTestInlineID, entity.InlineMedia{FileID: inlineTestFileID, Kind: tt.kind})
+			if err == nil {
+				t.Error("expected an error for an unknown media kind")
+			}
+			if reqs := fake.recordedRequests(); len(reqs) != 0 {
+				t.Errorf("Request calls = %d, want 0", len(reqs))
+			}
+		})
+	}
+}
+
+func TestEditInlineText_Inline(t *testing.T) {
+	repo, fake := newTestRepo(t, nil)
+
+	if err := repo.EditInlineText(inlineTestInlineID, "new text"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	edit := requireInlineEdit[tgbotapi.EditMessageTextConfig](t, fake)
+	requireInlineBaseEdit(t, edit.BaseEdit)
+	if edit.Text != "new text" {
+		t.Errorf("Text = %q, want %q", edit.Text, "new text")
+	}
+}
+
+func TestEditInlineText_InlineError(t *testing.T) {
+	repo, fake := newTestRepo(t, nil)
+	wantErr := errors.New("request failed")
+	fake.requestErr = wantErr
+
+	if err := repo.EditInlineText(inlineTestInlineID, "new text"); !errors.Is(err, wantErr) {
+		t.Errorf("error = %v, want %v", err, wantErr)
+	}
+}

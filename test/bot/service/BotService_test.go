@@ -29,6 +29,8 @@ type call struct {
 	messageID int
 	text      string
 	commands  []entity.Command
+	results   []entity.InlineResult
+	media     entity.InlineMedia
 }
 
 // fakeBotRepo records every call under a mutex and returns configured results.
@@ -46,6 +48,9 @@ type fakeBotRepo struct {
 	sendIDErr    error
 	updateErr    error
 	deleteErr    error
+
+	answerInlineErr error
+	editInlineErr   error
 
 	events <-chan entity.BotEvent
 
@@ -129,6 +134,21 @@ func (f *fakeBotRepo) UpdateGroupMessage(chatID int64, messageID int, newText st
 func (f *fakeBotRepo) DeleteGroupMessage(chatID int64, messageID int) error {
 	f.record(call{name: "DeleteGroupMessage", chatID: chatID, messageID: messageID})
 	return f.deleteErr
+}
+
+func (f *fakeBotRepo) AnswerInlineQuery(queryID string, results []entity.InlineResult) error {
+	f.record(call{name: "AnswerInlineQuery", text: queryID, results: results})
+	return f.answerInlineErr
+}
+
+func (f *fakeBotRepo) EditInlineMedia(inlineMessageID string, media entity.InlineMedia) error {
+	f.record(call{name: "EditInlineMedia", text: inlineMessageID, media: media})
+	return f.editInlineErr
+}
+
+func (f *fakeBotRepo) EditInlineText(inlineMessageID string, text string) error {
+	f.record(call{name: "EditInlineText", text: inlineMessageID})
+	return f.editInlineErr
 }
 
 func (f *fakeBotRepo) GetChatInfo(chatID int64) (*entity.ChatInfo, error) {
