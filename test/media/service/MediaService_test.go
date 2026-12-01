@@ -141,6 +141,14 @@ func (m *mockMediaUploadRepository) UploadAlbum(ctx context.Context, items []ent
 	return m.albumErr
 }
 
+func (m *mockMediaUploadRepository) UploadVideoWithFileID(ctx context.Context, filePath string, chatID int64) (string, error) {
+	return "", m.videoErr
+}
+
+func (m *mockMediaUploadRepository) UploadPhotoWithFileID(ctx context.Context, filePath string, chatID int64) (string, error) {
+	return "", m.photoErr
+}
+
 // Ensure mockMediaUploadRepository implements IMediaUploadRepository.
 var _ iMediaRepo.IMediaUploadRepository = (*mockMediaUploadRepository)(nil)
 
