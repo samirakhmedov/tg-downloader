@@ -1,0 +1,11 @@
+#!/bin/sh
+# Weekly rebuild of the tg-downloader image: refresh yt-dlp and gallery-dl,
+# restart the stack on the new image and drop dangling images.
+# A failed build stops the script before the stack is touched.
+set -eu
+
+cd /opt/tg-downloader
+
+docker compose build --pull --no-cache tg-downloader
+docker compose up -d
+docker image prune -f

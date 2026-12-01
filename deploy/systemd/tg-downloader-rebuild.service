@@ -1,0 +1,10 @@
+[Unit]
+Description=Rebuild the tg-downloader image and restart the stack
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=45min
+WorkingDirectory=/opt/tg-downloader
+ExecStart=/usr/local/sbin/tg-downloader-rebuild

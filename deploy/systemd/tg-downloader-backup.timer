@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily backup of the tg-downloader SQLite database (02:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up the tg-downloader SQLite database
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tg-downloader-backup
