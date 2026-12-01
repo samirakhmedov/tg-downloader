@@ -400,3 +400,177 @@ func TestUpdateToBotEvent_ParseReturnsEmptyUpdate(t *testing.T) {
 		}
 	}
 }
+
+// instagramLinkPattern is the Instagram pattern of config/Example.pkl.
+const instagramLinkPattern = `^https://(?:www\.)?instagram\.com/(?:reel|p)/[A-Za-z0-9_-]+/?(?:\?.*)?$`
+
+const instagramReelLink = "https://www.instagram.com/reel/AbC_123/"
+
+func instagramLinks() []env.SupportedLinkPattern {
+	return []env.SupportedLinkPattern{
+		{Name: "Instagram", Pattern: instagramLinkPattern},
+	}
+}
+
+func newInlineQueryUpdate(id string, from *tgbotapi.User, query string) tgbotapi.Update {
+	return tgbotapi.Update{
+		InlineQuery: &tgbotapi.InlineQuery{ID: id, From: from, Query: query},
+	}
+}
+
+func newChosenInlineResultUpdate(resultID, inlineMessageID string, from *tgbotapi.User, query string) tgbotapi.Update {
+	return tgbotapi.Update{
+		ChosenInlineResult: &tgbotapi.ChosenInlineResult{
+			ResultID:        resultID,
+			InlineMessageID: inlineMessageID,
+			From:            from,
+			Query:           query,
+		},
+	}
+}
+
+func TestUpdateToBotEvent_InlineQuery(t *testing.T) {
+	from := &tgbotapi.User{ID: 7, UserName: "Adm"}
+	tests := []struct {
+		name  string
+		links []env.SupportedLinkPattern
+		query string
+		want  entity.BotEvent
+	}{
+		{
+			name:  "unsupported link",
+			links: instagramLinks(),
+			query: "https://x",
+			want:  entity.InlineQueryReceived{QueryID: "q1", UserID: 7, UserName: "Adm", Text: "https://x", Link: ""},
+		},
+		{
+			name:  "supported link",
+			links: instagramLinks(),
+			query: instagramReelLink,
+			want:  entity.InlineQueryReceived{QueryID: "q1", UserID: 7, UserName: "Adm", Text: instagramReelLink, Link: instagramReelLink},
+		},
+		{
+			name:  "surrounding whitespace is trimmed",
+			links: instagramLinks(),
+			query: "  \t" + instagramReelLink + " \n",
+			want:  entity.InlineQueryReceived{QueryID: "q1", UserID: 7, UserName: "Adm", Text: instagramReelLink, Link: instagramReelLink},
+		},
+		{
+			name:  "prose around a link",
+			links: instagramLinks(),
+			query: "  look " + instagramReelLink + " now ",
+			want:  entity.InlineQueryReceived{QueryID: "q1", UserID: 7, UserName: "Adm", Text: "look " + instagramReelLink + " now", Link: ""},
+		},
+		{
+			name:  "empty query",
+			links: instagramLinks(),
+			query: "",
+			want:  entity.InlineQueryReceived{QueryID: "q1", UserID: 7, UserName: "Adm", Text: "", Link: ""},
+		},
+		{
+			name: "invalid pattern is skipped",
+			links: []env.SupportedLinkPattern{
+				{Name: "Broken", Pattern: "([unclosed"},
+				{Name: "Instagram", Pattern: instagramLinkPattern},
+			},
+			query: instagramReelLink,
+			want:  entity.InlineQueryReceived{QueryID: "q1", UserID: 7, UserName: "Adm", Text: instagramReelLink, Link: instagramReelLink},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := newCodec(testBotName, tt.links).Convert(newInlineQueryUpdate("q1", from, tt.query))
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestUpdateToBotEvent_InlineResultChosen(t *testing.T) {
+	from := &tgbotapi.User{ID: 7, UserName: "Adm"}
+	tests := []struct {
+		name            string
+		inlineMessageID string
+		query           string
+		want            entity.BotEvent
+	}{
+		{
+			name:            "supported link",
+			inlineMessageID: "m1",
+			query:           instagramReelLink,
+			want: entity.InlineResultChosen{
+				ResultID: "r1", InlineMessageID: "m1", UserID: 7, UserName: "Adm",
+				Query: instagramReelLink, Link: instagramReelLink,
+			},
+		},
+		{
+			name:            "empty inline message id",
+			inlineMessageID: "",
+			query:           instagramReelLink,
+			want: entity.InlineResultChosen{
+				ResultID: "r1", InlineMessageID: "", UserID: 7, UserName: "Adm",
+				Query: instagramReelLink, Link: instagramReelLink,
+			},
+		},
+		{
+			name:            "unsupported link",
+			inlineMessageID: "m1",
+			query:           "https://x",
+			want: entity.InlineResultChosen{
+				ResultID: "r1", InlineMessageID: "m1", UserID: 7, UserName: "Adm",
+				Query: "https://x", Link: "",
+			},
+		},
+		{
+			name:            "raw query is kept while the link is derived from the trimmed query",
+			inlineMessageID: "m1",
+			query:           "  " + instagramReelLink + " ",
+			want: entity.InlineResultChosen{
+				ResultID: "r1", InlineMessageID: "m1", UserID: 7, UserName: "Adm",
+				Query: "  " + instagramReelLink + " ", Link: instagramReelLink,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := newCodec(testBotName, instagramLinks()).Convert(newChosenInlineResultUpdate("r1", tt.inlineMessageID, from, tt.query))
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestUpdateToBotEvent_InlineBranchesPrecedeMessage(t *testing.T) {
+	update := newUpdate("private", "/start", nil)
+	update.InlineQuery = &tgbotapi.InlineQuery{
+		ID:    "q1",
+		From:  &tgbotapi.User{ID: testUserID, UserName: testUserName},
+		Query: "https://x",
+	}
+	got := newCodec(testBotName, instagramLinks()).Convert(update)
+	want := entity.InlineQueryReceived{QueryID: "q1", UserID: testUserID, UserName: testUserName, Text: "https://x"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+}
+
+func TestUpdateToBotEvent_InlineUpdateWithOtherKindReturnsNil(t *testing.T) {
+	user := &tgbotapi.User{ID: testUserID, UserName: testUserName}
+	tests := []struct {
+		name   string
+		update tgbotapi.Update
+	}{
+		{"edited message", tgbotapi.Update{EditedMessage: &tgbotapi.Message{From: user, Text: "x"}}},
+		{"callback query", tgbotapi.Update{CallbackQuery: &tgbotapi.CallbackQuery{From: user}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := newCodec(testBotName, instagramLinks()).Convert(tt.update)
+			if got != nil {
+				t.Fatalf("expected nil event, got %#v", got)
+			}
+		})
+	}
+}
