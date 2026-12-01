@@ -38,9 +38,10 @@ temp/
 *.md
 LICENSE
 test/
+docs/
+deploy/
 Dockerfile
 Dockerfile.*
 docker-compose*.yml
-install.sh
 dev.sh
 Makefile
