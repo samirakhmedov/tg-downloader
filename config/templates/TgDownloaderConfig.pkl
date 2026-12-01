@@ -24,6 +24,10 @@ class TelegramConfiguration {
   /// Format: bot username without @ symbol (e.g., "mybotname")
   botName: String(!isEmpty)
 
+  /// Telegram chat id of the private cache group used for media caching; leave unset to disable
+  /// Format: negative integer (group ids look like -100...), zero is rejected
+  cacheChatId: Int(this != 0)?
+
   /// Validates Telegram Bot API token format
   hidden isValid = (value) ->
       if (value == "")

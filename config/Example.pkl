@@ -10,6 +10,8 @@ telegramConfiguration {
     updateLimit = 2
 
     botName = "example"
+
+    // cacheChatId = <negative id of the private cache group>
 }
 
 authConfiguration {
