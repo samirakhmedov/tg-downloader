@@ -7,13 +7,23 @@ import (
 	"strings"
 	"sync"
 	"tg-downloader/env"
+	"tg-downloader/src/core"
 	"tg-downloader/src/core/logger"
 	botRepo "tg-downloader/src/features/bot/domain/repository"
 	mediaDataRepo "tg-downloader/src/features/media/data/repository"
 	"tg-downloader/src/features/media/domain/entity"
 	"tg-downloader/src/features/media/domain/repository"
+	iMediaService "tg-downloader/src/features/media/domain/service"
 	"time"
 )
+
+// inlineUploadLimitBytes is the largest file the bot may upload for an inline request.
+const inlineUploadLimitBytes int64 = 50 * 1024 * 1024
+
+type inlineJob struct {
+	Link string
+	Key  string
+}
 
 type MediaTask struct {
 	ID               int
@@ -28,6 +38,9 @@ type MediaService struct {
 	downloadRepo    repository.IMediaDownloadRepository
 	mediaUploadRepo repository.IMediaUploadRepository
 	taskQueue       chan MediaTask
+	inlineQueue     chan inlineJob
+	inflight        map[string][]string
+	inflightMu      sync.Mutex
 	stopChannel     chan struct{}
 	eventChannel    chan entity.MediaEvent
 	wg              sync.WaitGroup
@@ -50,6 +63,8 @@ func NewMediaService(
 		downloadRepo:    downloadRepo,
 		mediaUploadRepo: mediaUploadRepo,
 		taskQueue:       make(chan MediaTask, environment.WorkerConfiguration.WorkerCount),
+		inlineQueue:     make(chan inlineJob, core.InlineQueueSize),
+		inflight:        make(map[string][]string),
 		stopChannel:     make(chan struct{}),
 		eventChannel:    make(chan entity.MediaEvent, 100),
 		running:         false,
@@ -98,6 +113,28 @@ func (s *MediaService) StopWorkers() {
 func (s *MediaService) ProcessMedia(link string, groupID int64, messageID int) error {
 	_, err := s.taskRepo.CreateTask(link, groupID, messageID)
 	return err
+}
+
+// ProcessInlineMedia queues an inline download for the link. Requests for a link that is
+// already queued or running are merged into the same job.
+func (s *MediaService) ProcessInlineMedia(link, inlineMessageID string) error {
+	key := core.NormalizeLink(link)
+
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+
+	if waiters, ok := s.inflight[key]; ok {
+		s.inflight[key] = append(waiters, inlineMessageID)
+		return nil
+	}
+
+	select {
+	case s.inlineQueue <- inlineJob{Link: link, Key: key}:
+		s.inflight[key] = []string{inlineMessageID}
+		return nil
+	default:
+		return iMediaService.ErrInlineQueueFull
+	}
 }
 
 func (s *MediaService) IsTaskExistsForGroup(link string, groupID int64) bool {
@@ -186,6 +223,120 @@ func (s *MediaService) worker() {
 		case task := <-s.taskQueue:
 			s.logger.Debug(fmt.Sprintf("Worker processing task %d for groups %v", task.ID, task.GroupIDs))
 			s.processTask(task.ID, task.Link, task.GroupIDs, task.StatusMessageIDs)
+		case job := <-s.inlineQueue:
+			s.processInlineJob(job)
+		}
+	}
+}
+
+// inlineSizeLimit returns the largest file size in bytes allowed for an inline upload.
+func (s *MediaService) inlineSizeLimit() int64 {
+	limit := inlineUploadLimitBytes
+	if mb := s.environment.VideoDownloaderConfiguration.MaxFileSizeMB; mb > 0 {
+		if configured := int64(mb) * 1024 * 1024; configured < limit {
+			limit = configured
+		}
+	}
+	return limit
+}
+
+// runInlinePipeline downloads the link and uploads a single media item to the cache chat.
+// It returns the Telegram file id and media kind, or a user-facing error message.
+func (s *MediaService) runInlinePipeline(link string) (fileID string, kind entity.MediaType, errMsg string) {
+	isValid, platform, err := s.downloadRepo.ValidateURL(link)
+	if err != nil || !isValid {
+		return "", "", fmt.Sprintf("Invalid URL: %v", err)
+	}
+
+	tempDir, err := os.MkdirTemp("", "tg-dl-*")
+	if err != nil {
+		return "", "", "Internal error: could not create temp directory"
+	}
+	defer os.RemoveAll(tempDir)
+
+	result, err := s.downloadRepo.DownloadMedia(link, tempDir, platform)
+	if err != nil || result == nil || !result.Success {
+		cause := err
+		if result != nil && result.Error != nil {
+			cause = result.Error
+		}
+		s.logger.Debug(fmt.Sprintf("Inline download failed: %v", cause))
+		return "", "", classifyDownloadError(cause)
+	}
+
+	items, scanErr := mediaDataRepo.ClassifyOutputDir(tempDir)
+	if scanErr != nil || len(items) == 0 {
+		return "", "", classifyDownloadError(nil)
+	}
+
+	var images []entity.MediaItem
+	var videos []entity.MediaItem
+	for _, item := range items {
+		switch item.Type {
+		case entity.MediaTypePhoto:
+			images = append(images, item)
+		case entity.MediaTypeVideo:
+			videos = append(videos, item)
+		}
+	}
+
+	var item entity.MediaItem
+	switch {
+	case len(videos) == 1 && len(images) == 0:
+		item = videos[0]
+	case len(images) == 1 && len(videos) == 0:
+		item = images[0]
+	default:
+		return "", "", core.InlineErrNotSingleMedia
+	}
+
+	info, statErr := os.Stat(item.FilePath)
+	if statErr != nil {
+		return "", "", classifyDownloadError(nil)
+	}
+	if info.Size() > s.inlineSizeLimit() {
+		return "", "", "The file is too large to send."
+	}
+
+	chatID, ok := core.CacheChatID(s.environment)
+	if !ok {
+		return "", "", "Inline downloads are not configured."
+	}
+
+	var uploadErr error
+	if item.Type == entity.MediaTypeVideo {
+		fileID, uploadErr = s.mediaUploadRepo.UploadVideoWithFileID(context.Background(), item.FilePath, chatID)
+	} else {
+		fileID, uploadErr = s.mediaUploadRepo.UploadPhotoWithFileID(context.Background(), item.FilePath, chatID)
+	}
+	if uploadErr != nil {
+		s.logger.Debug(fmt.Sprintf("Inline upload failed: %v", uploadErr))
+		return "", "", "Upload failed. Please try again later."
+	}
+
+	return fileID, item.Type, ""
+}
+
+// processInlineJob runs one inline job and notifies every request merged into it.
+func (s *MediaService) processInlineJob(job inlineJob) {
+	fileID, kind, errMsg := s.runInlinePipeline(job.Link)
+
+	s.inflightMu.Lock()
+	waiters := s.inflight[job.Key]
+	delete(s.inflight, job.Key)
+	s.inflightMu.Unlock()
+
+	for _, id := range waiters {
+		var ev entity.MediaEvent
+		if errMsg == "" {
+			ev = entity.MediaInlineReady{InlineMessageID: id, Link: job.Link, FileID: fileID, Kind: kind}
+		} else {
+			ev = entity.MediaInlineFailure{InlineMessageID: id, ErrorMessage: errMsg}
+		}
+		select {
+		case s.eventChannel <- ev:
+		default:
+			s.logger.Warn("Event channel is full, dropping inline media event")
 		}
 	}
 }

@@ -32,3 +32,21 @@ type MediaProcessFailure struct {
 }
 
 func (MediaProcessFailure) isMediaEvent() {}
+
+// MediaInlineReady event for an inline media item uploaded to the cache chat and ready to be shown
+type MediaInlineReady struct {
+	InlineMessageID string
+	Link            string
+	FileID          string
+	Kind            MediaType
+}
+
+func (MediaInlineReady) isMediaEvent() {}
+
+// MediaInlineFailure event for an inline media request that failed
+type MediaInlineFailure struct {
+	InlineMessageID string
+	ErrorMessage    string
+}
+
+func (MediaInlineFailure) isMediaEvent() {}
