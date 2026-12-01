@@ -12,6 +12,7 @@ import (
 	"tg-downloader/src/features/bot/domain/entity"
 	controller "tg-downloader/src/features/bot/interface"
 	mediaEntity "tg-downloader/src/features/media/domain/entity"
+	mediaService "tg-downloader/src/features/media/domain/service"
 )
 
 // safetyTimeout is never reached on success; it only turns a missing call into a failure.
@@ -99,6 +100,7 @@ type fakeBotService struct {
 	mu           sync.Mutex
 	errs         map[string]error
 	loadResource func(groupID int64, link string) (int, bool, error)
+	chosen       func(resultID, inlineMessageID, userName, link string) (bool, error)
 }
 
 func (f *fakeBotService) setErr(method string, err error) {
@@ -117,6 +119,12 @@ func (f *fakeBotService) setLoadResource(fn func(groupID int64, link string) (in
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.loadResource = fn
+}
+
+func (f *fakeBotService) setChosen(fn func(resultID, inlineMessageID, userName, link string) (bool, error)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.chosen = fn
 }
 
 func (f *fakeBotService) UpdateCommandsForUser(uid int64, name string) error {
@@ -209,7 +217,13 @@ func (f *fakeBotService) HandleInlineQuery(queryID string, userName string, link
 
 func (f *fakeBotService) HandleInlineResultChosen(resultID string, inlineMessageID string, userName string, link string) (bool, error) {
 	f.record("HandleInlineResultChosen", resultID, inlineMessageID, userName, link)
-	return false, f.errFor("HandleInlineResultChosen")
+	f.mu.Lock()
+	fn := f.chosen
+	f.mu.Unlock()
+	if fn == nil {
+		return false, f.errFor("HandleInlineResultChosen")
+	}
+	return fn(resultID, inlineMessageID, userName, link)
 }
 
 func (f *fakeBotService) HandleInlineMediaReady(inlineMessageID string, link string, fileID string, kind entity.CachedMediaKind) error {
@@ -226,8 +240,22 @@ type fakeMediaService struct {
 	*recorder
 	events chan mediaEntity.MediaEvent
 
-	mu     sync.Mutex
-	exists map[string]bool
+	mu           sync.Mutex
+	exists       map[string]bool
+	processErr   error
+	processBlock chan struct{}
+}
+
+func (f *fakeMediaService) setProcessErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.processErr = err
+}
+
+func (f *fakeMediaService) setProcessBlock(ch chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.processBlock = ch
 }
 
 func (f *fakeMediaService) setExists(l string, v bool) {
@@ -247,7 +275,14 @@ func (f *fakeMediaService) ProcessMedia(l string, gid int64, messageID int) erro
 
 func (f *fakeMediaService) ProcessInlineMedia(l string, inlineMessageID string) error {
 	f.record("ProcessInlineMedia", l, inlineMessageID)
-	return nil
+	f.mu.Lock()
+	block := f.processBlock
+	err := f.processErr
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	return err
 }
 
 func (f *fakeMediaService) IsTaskExistsForGroup(l string, gid int64) bool {
@@ -561,4 +596,213 @@ func TestController_MediaEvents(t *testing.T) {
 			waitForLog(t, h.log, "Error", tc.method+" failed: service exploded")
 		})
 	}
+}
+
+func TestController_InlineQuery_CallsServiceOnly(t *testing.T) {
+	h := started(t)
+	h.botEvents <- entity.InlineQueryReceived{QueryID: "q1", UserID: userID, UserName: userName, Text: "t", Link: link}
+	waitFor(t, h.bot.calls, fmt.Sprintf("HandleInlineQuery(q1,%s,%s)", userName, link))
+
+	// Positive control: the loop keeps routing, so the absence checks below are meaningful.
+	h.botEvents <- entity.StartBot{UserID: userID, UserName: userName}
+	waitFor(t, h.bot.calls, fmt.Sprintf("GetDirectCommands(%d,%s)", userID, userName))
+
+	if h.media.hasPrefix("ProcessInlineMedia") {
+		t.Errorf("ProcessInlineMedia called for an inline query")
+	}
+	if h.bot.hasPrefix("UpdateCommands") {
+		t.Errorf("update-commands called for an inline query")
+	}
+}
+
+func TestController_InlineResultChosen_Routing(t *testing.T) {
+	const okLink = "https://example.com/v/ok"
+	process := fmt.Sprintf("ProcessInlineMedia(%s,m1)", link)
+	control := fmt.Sprintf("ProcessInlineMedia(%s,ctl)", okLink)
+
+	tests := []struct {
+		name            string
+		canProcess      bool
+		err             error
+		inlineMessageID string
+		wantProcess     bool
+		wantErrLog      string
+	}{
+		{"can process", true, nil, "m1", true, ""},
+		{"cannot process", false, nil, "m1", false, ""},
+		{"cannot process cached result", false, nil, "", false, ""},
+		{"service error", false, errors.New("choose failed"), "m1", false, "HandleInlineResultChosen failed: choose failed"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := started(t)
+			h.bot.setChosen(func(_, _, _, l string) (bool, error) {
+				if l == okLink {
+					return true, nil
+				}
+				return tc.canProcess, tc.err
+			})
+
+			h.botEvents <- entity.InlineResultChosen{ResultID: "r1", InlineMessageID: tc.inlineMessageID, UserID: userID, UserName: userName, Query: link, Link: link}
+			waitFor(t, h.bot.calls, fmt.Sprintf("HandleInlineResultChosen(r1,%s,%s,%s)", tc.inlineMessageID, userName, link))
+
+			if tc.wantProcess {
+				waitFor(t, h.media.calls, process)
+			}
+			if tc.wantErrLog != "" {
+				waitForLog(t, h.log, "Error", tc.wantErrLog)
+			}
+
+			// Positive control: a later chosen result is processed, so earlier events are done.
+			h.botEvents <- entity.InlineResultChosen{ResultID: "r2", InlineMessageID: "ctl", UserID: userID, UserName: userName, Query: okLink, Link: okLink}
+			waitFor(t, h.media.calls, control)
+
+			if got := h.media.count(process); tc.wantProcess && got != 1 {
+				t.Errorf("expected %s exactly once, got %d", process, got)
+			} else if !tc.wantProcess && got != 0 {
+				t.Errorf("unexpected %s, got %d calls", process, got)
+			}
+			if !tc.wantProcess && h.media.hasPrefix(fmt.Sprintf("ProcessInlineMedia(%s,%s)", link, tc.inlineMessageID)) {
+				t.Errorf("ProcessInlineMedia called although the chosen result must not be processed")
+			}
+			if tc.wantErrLog == "" {
+				h.log.mu.Lock()
+				defer h.log.mu.Unlock()
+				for _, e := range h.log.entries {
+					if e.level == "Error" {
+						t.Errorf("unexpected Error log %q", e.text)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestController_InlineResultChosen_ProcessError_CallsFailure(t *testing.T) {
+	failure := fmt.Sprintf("HandleInlineMediaFailure(m1,%s)", mediaService.ErrInlineQueueFull.Error())
+
+	t.Run("queue full", func(t *testing.T) {
+		h := started(t)
+		h.bot.setChosen(func(_, _, _, _ string) (bool, error) { return true, nil })
+		h.media.setProcessErr(mediaService.ErrInlineQueueFull)
+
+		h.botEvents <- entity.InlineResultChosen{ResultID: "r1", InlineMessageID: "m1", UserID: userID, UserName: userName, Query: link, Link: link}
+		waitFor(t, h.bot.calls, failure)
+		waitForLog(t, h.log, "Error", "ProcessInlineMedia failed:")
+	})
+
+	t.Run("generic error", func(t *testing.T) {
+		h := started(t)
+		h.bot.setChosen(func(_, _, _, _ string) (bool, error) { return true, nil })
+		h.media.setProcessErr(errors.New("boom"))
+
+		h.botEvents <- entity.InlineResultChosen{ResultID: "r1", InlineMessageID: "m1", UserID: userID, UserName: userName, Query: link, Link: link}
+		waitFor(t, h.bot.calls, "HandleInlineMediaFailure(m1,boom)")
+		waitForLog(t, h.log, "Error", "ProcessInlineMedia failed: boom")
+	})
+
+	t.Run("failure handler also errors", func(t *testing.T) {
+		h := started(t)
+		h.bot.setChosen(func(_, _, _, _ string) (bool, error) { return true, nil })
+		h.media.setProcessErr(errors.New("boom"))
+		h.bot.setErr("HandleInlineMediaFailure", errors.New("edit failed"))
+
+		h.botEvents <- entity.InlineResultChosen{ResultID: "r1", InlineMessageID: "m1", UserID: userID, UserName: userName, Query: link, Link: link}
+		waitFor(t, h.bot.calls, "HandleInlineMediaFailure(m1,boom)")
+		waitForLog(t, h.log, "Error", "HandleInlineMediaFailure failed: edit failed")
+	})
+
+	t.Run("success does not call failure (supplementary)", func(t *testing.T) {
+		h := started(t)
+		h.bot.setChosen(func(_, _, _, _ string) (bool, error) { return true, nil })
+
+		h.botEvents <- entity.InlineResultChosen{ResultID: "r1", InlineMessageID: "m1", UserID: userID, UserName: userName, Query: link, Link: link}
+		waitFor(t, h.media.calls, fmt.Sprintf("ProcessInlineMedia(%s,m1)", link))
+		// Positive control: a later event is routed, so the earlier one has finished.
+		h.botEvents <- entity.StartBot{UserID: userID, UserName: userName}
+		waitFor(t, h.bot.calls, fmt.Sprintf("GetDirectCommands(%d,%s)", userID, userName))
+		if h.bot.hasPrefix("HandleInlineMediaFailure") {
+			t.Errorf("HandleInlineMediaFailure called although ProcessInlineMedia succeeded")
+		}
+	})
+}
+
+func TestController_InlineMedia_Events(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		evt    mediaEntity.MediaEvent
+		call   string
+	}{
+		{"ReadyVideo", "HandleInlineMediaReady",
+			mediaEntity.MediaInlineReady{InlineMessageID: "m1", Link: link, FileID: "F1", Kind: mediaEntity.MediaTypeVideo},
+			fmt.Sprintf("HandleInlineMediaReady(m1,%s,F1,video)", link)},
+		{"ReadyPhoto", "HandleInlineMediaReady",
+			mediaEntity.MediaInlineReady{InlineMessageID: "m1", Link: link, FileID: "F1", Kind: mediaEntity.MediaTypePhoto},
+			fmt.Sprintf("HandleInlineMediaReady(m1,%s,F1,photo)", link)},
+		{"Failure", "HandleInlineMediaFailure",
+			mediaEntity.MediaInlineFailure{InlineMessageID: "m1", ErrorMessage: "oops"},
+			"HandleInlineMediaFailure(m1,oops)"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name+"/success", func(t *testing.T) {
+			h := started(t)
+			h.mediaEvents <- tc.evt
+			waitFor(t, h.bot.calls, tc.call)
+			waitForLog(t, h.log, "Debug", tc.method+" completed successfully")
+
+			// Positive control: the unknown-event path still warns, so a missing warning is meaningful.
+			h.mediaEvents <- nil
+			waitForLog(t, h.log, "Warn", "Unknown media event type")
+			h.log.mu.Lock()
+			defer h.log.mu.Unlock()
+			warns := 0
+			for _, e := range h.log.entries {
+				if e.level == "Warn" && strings.Contains(e.text, "Unknown media event type") {
+					warns++
+				}
+			}
+			if warns != 1 {
+				t.Errorf("expected exactly one unknown-event warning (from the control), got %d", warns)
+			}
+		})
+
+		t.Run(tc.name+"/error", func(t *testing.T) {
+			h := started(t)
+			h.bot.setErr(tc.method, errors.New("service exploded"))
+			h.mediaEvents <- tc.evt
+			waitFor(t, h.bot.calls, tc.call)
+			waitForLog(t, h.log, "Error", tc.method+" failed: service exploded")
+		})
+	}
+}
+
+func TestController_InlineErrors_NotSentToChat(t *testing.T) {
+	h := started(t)
+	h.bot.setErr("HandleInlineQuery", errors.New("query failed"))
+	h.botEvents <- entity.InlineQueryReceived{QueryID: "q1", UserID: userID, UserName: userName, Text: "t", Link: link}
+	waitForLog(t, h.log, "Error", "HandleInlineQuery failed: query failed")
+
+	for _, prefix := range []string{"HandleDirectError", "HandleGroupError", "UpdateCommands"} {
+		if h.bot.hasPrefix(prefix) {
+			t.Errorf("unexpected %s call for an inline error", prefix)
+		}
+	}
+}
+
+func TestController_InlineResultChosen_BlockedProcessDoesNotBlockQueries(t *testing.T) {
+	h := started(t)
+	release := make(chan struct{})
+	h.media.setProcessBlock(release)
+	h.bot.setChosen(func(_, _, _, _ string) (bool, error) { return true, nil })
+	// Registered after started, so it runs before the controller Dispose and the channel close.
+	t.Cleanup(func() { close(release) })
+
+	h.botEvents <- entity.InlineResultChosen{ResultID: "r1", InlineMessageID: "m1", UserID: userID, UserName: userName, Query: link, Link: link}
+	waitFor(t, h.media.calls, fmt.Sprintf("ProcessInlineMedia(%s,m1)", link))
+
+	h.botEvents <- entity.InlineQueryReceived{QueryID: "q1", UserID: userID, UserName: userName, Text: "t", Link: link}
+	waitFor(t, h.bot.calls, fmt.Sprintf("HandleInlineQuery(q1,%s,%s)", userName, link))
 }
