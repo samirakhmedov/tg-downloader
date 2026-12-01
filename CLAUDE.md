@@ -112,3 +112,13 @@ The application uses Apple Pkl for type-safe configuration:
 - Database runs in-memory mode by default (`DatabaseSource` in core/Constants.go)
 - Debug mode can be enabled via Pkl configuration
 - Bot gracefully handles shutdown signals (SIGTERM, SIGINT)
+<!-- harness:begin -->
+## Harness
+This project uses the harness plugin from the claude-harness marketplace.
+- Hard rules are printed at session start by the plugin; follow them.
+- Start work with /harness:task, build with /harness:build, close with /harness:release.
+- Durable state lives only under .tasks/; plans are in .tasks/<task-id>/plan/.
+- Check host capabilities with /harness:doctor; prepare a host with /harness:setup.
+- Replies use the language of the plugin option owner_language (default English).
+- Never push, tag or merge without an explicit owner request; never print secrets.
+<!-- harness:end -->
