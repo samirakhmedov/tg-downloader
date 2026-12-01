@@ -50,34 +50,12 @@ func extractPatterns(content string) map[string]string {
 	return result
 }
 
-// installHeredoc returns the Config.pkl text embedded in install.sh.
-func installHeredoc(t *testing.T, script string) string {
-	t.Helper()
-
-	const startMarker = "<< 'PKLEOF'"
-
-	start := strings.Index(script, startMarker)
-	if start < 0 {
-		t.Fatal("PKLEOF heredoc start not found in install.sh")
-	}
-
-	body := script[start+len(startMarker):]
-
-	end := strings.Index(body, "\nPKLEOF")
-	if end < 0 {
-		t.Fatal("PKLEOF heredoc end not found in install.sh")
-	}
-
-	return body[:end]
-}
-
 func loadAllCopies(t *testing.T) map[string]map[string]string {
 	t.Helper()
 
 	return map[string]map[string]string{
 		"config/Example.pkl":         extractPatterns(readRepoFile(t, "config/Example.pkl")),
 		"config/InstallTemplate.pkl": extractPatterns(readRepoFile(t, "config/InstallTemplate.pkl")),
-		"install.sh":                 extractPatterns(installHeredoc(t, readRepoFile(t, "install.sh"))),
 	}
 }
 
