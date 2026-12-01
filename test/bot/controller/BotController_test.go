@@ -225,6 +225,11 @@ func (f *fakeMediaService) ProcessMedia(l string, gid int64, messageID int) erro
 	return nil
 }
 
+func (f *fakeMediaService) ProcessInlineMedia(l string, inlineMessageID string) error {
+	f.record("ProcessInlineMedia", l, inlineMessageID)
+	return nil
+}
+
 func (f *fakeMediaService) IsTaskExistsForGroup(l string, gid int64) bool {
 	f.record("IsTaskExistsForGroup", l, gid)
 	f.mu.Lock()
