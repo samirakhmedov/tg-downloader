@@ -46,6 +46,9 @@ func main() {
 			src.NewTaskRepository,
 		),
 		fx.Provide(
+			src.NewMediaCacheRepository,
+		),
+		fx.Provide(
 			src.NewMediaDownloadRepository,
 		),
 		fx.Provide(

@@ -19,4 +19,8 @@ type IBotService interface {
 	HandleMediaUploadStarted(groupID int64, messageID int) error
 	HandleMediaProcessSuccess(groupID int64, messageID int) error
 	HandleMediaProcessFailure(groupID int64, messageID int, errorMessage string) error
+	HandleInlineQuery(queryID string, userName string, link string) error
+	HandleInlineResultChosen(resultID string, inlineMessageID string, userName string, link string) (canProcess bool, err error)
+	HandleInlineMediaReady(inlineMessageID string, link string, fileID string, kind entity.CachedMediaKind) error
+	HandleInlineMediaFailure(inlineMessageID string, errorMessage string) error
 }
