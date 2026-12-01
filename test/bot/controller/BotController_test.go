@@ -202,6 +202,26 @@ func (f *fakeBotService) HandleMediaProcessFailure(gid int64, messageID int, err
 	return f.errFor("HandleMediaProcessFailure")
 }
 
+func (f *fakeBotService) HandleInlineQuery(queryID string, userName string, link string) error {
+	f.record("HandleInlineQuery", queryID, userName, link)
+	return f.errFor("HandleInlineQuery")
+}
+
+func (f *fakeBotService) HandleInlineResultChosen(resultID string, inlineMessageID string, userName string, link string) (bool, error) {
+	f.record("HandleInlineResultChosen", resultID, inlineMessageID, userName, link)
+	return false, f.errFor("HandleInlineResultChosen")
+}
+
+func (f *fakeBotService) HandleInlineMediaReady(inlineMessageID string, link string, fileID string, kind entity.CachedMediaKind) error {
+	f.record("HandleInlineMediaReady", inlineMessageID, link, fileID, kind)
+	return f.errFor("HandleInlineMediaReady")
+}
+
+func (f *fakeBotService) HandleInlineMediaFailure(inlineMessageID string, errorMessage string) error {
+	f.record("HandleInlineMediaFailure", inlineMessageID, errorMessage)
+	return f.errFor("HandleInlineMediaFailure")
+}
+
 type fakeMediaService struct {
 	*recorder
 	events chan mediaEntity.MediaEvent

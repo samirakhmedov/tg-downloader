@@ -23,14 +23,15 @@ var errBoom = errors.New("boom")
 // --- Fakes ---
 
 type call struct {
-	name      string
-	chatID    int64
-	userID    int64
-	messageID int
-	text      string
-	commands  []entity.Command
-	results   []entity.InlineResult
-	media     entity.InlineMedia
+	name            string
+	chatID          int64
+	userID          int64
+	messageID       int
+	text            string
+	inlineMessageID string
+	commands        []entity.Command
+	results         []entity.InlineResult
+	media           entity.InlineMedia
 }
 
 // fakeBotRepo records every call under a mutex and returns configured results.
@@ -49,8 +50,9 @@ type fakeBotRepo struct {
 	updateErr    error
 	deleteErr    error
 
-	answerInlineErr error
-	editInlineErr   error
+	answerInlineErr   error
+	editInlineErr     error
+	editInlineTextErr error
 
 	events <-chan entity.BotEvent
 
@@ -147,8 +149,8 @@ func (f *fakeBotRepo) EditInlineMedia(inlineMessageID string, media entity.Inlin
 }
 
 func (f *fakeBotRepo) EditInlineText(inlineMessageID string, text string) error {
-	f.record(call{name: "EditInlineText", text: inlineMessageID})
-	return f.editInlineErr
+	f.record(call{name: "EditInlineText", inlineMessageID: inlineMessageID, text: text})
+	return f.editInlineTextErr
 }
 
 func (f *fakeBotRepo) GetChatInfo(chatID int64) (*entity.ChatInfo, error) {
@@ -254,11 +256,12 @@ func (f *fakePOTokenRepo) ProviderURL() string { return f.url }
 // --- Helpers ---
 
 type fixture struct {
-	svc   *service.BotService
-	bot   *fakeBotRepo
-	cache *fakeCacheRepo
-	sys   *fakeSystemRepo
-	pot   *fakePOTokenRepo
+	svc        *service.BotService
+	bot        *fakeBotRepo
+	cache      *fakeCacheRepo
+	mediaCache *fakeMediaCacheRepo
+	sys        *fakeSystemRepo
+	pot        *fakePOTokenRepo
 }
 
 const instagramPattern = `^https://(?:www\.)?instagram\.com/(?:reel|p)/[A-Za-z0-9_-]+/?(?:\?.*)?$`
@@ -288,12 +291,13 @@ func instagramLink() env.SupportedLinkPattern {
 func newFixture(t *testing.T, cfg env.TGDownloader) *fixture {
 	t.Helper()
 	f := &fixture{
-		bot:   &fakeBotRepo{},
-		cache: newFakeCache(),
-		sys:   &fakeSystemRepo{},
-		pot:   &fakePOTokenRepo{},
+		bot:        &fakeBotRepo{},
+		cache:      newFakeCache(),
+		mediaCache: newFakeMediaCacheRepo(inlineNow),
+		sys:        &fakeSystemRepo{},
+		pot:        &fakePOTokenRepo{},
 	}
-	f.svc = service.NewBotService(f.bot, f.cache, f.sys, f.pot, cfg, logger.NewLogger(nil))
+	f.svc = service.NewBotService(f.bot, f.cache, f.mediaCache, f.sys, f.pot, cfg, logger.NewLogger(nil))
 	return f
 }
 

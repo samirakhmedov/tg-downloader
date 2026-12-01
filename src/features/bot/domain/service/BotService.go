@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 type BotService struct {
 	botRepo         repository.IBotRepository
 	cacheRepo       repository.IBotCacheRepository
+	mediaCacheRepo  repository.IMediaCacheRepository
 	systemRepo      systemRepo.ISystemRepository
 	potTokenChecker iPotTokenRepo.IPOTokenRepository
 	environment     env.TGDownloader
@@ -29,10 +31,11 @@ type BotService struct {
 
 // NewBotService creates a new BotService with all required dependencies.
 // The logger parameter allows dynamic control of logging behavior.
-func NewBotService(botRepo repository.IBotRepository, cacheRepo repository.IBotCacheRepository, systemRepo systemRepo.ISystemRepository, potTokenChecker iPotTokenRepo.IPOTokenRepository, environment env.TGDownloader, logger *logger.Logger) *BotService {
+func NewBotService(botRepo repository.IBotRepository, cacheRepo repository.IBotCacheRepository, mediaCacheRepo repository.IMediaCacheRepository, systemRepo systemRepo.ISystemRepository, potTokenChecker iPotTokenRepo.IPOTokenRepository, environment env.TGDownloader, logger *logger.Logger) *BotService {
 	return &BotService{
 		botRepo:         botRepo,
 		cacheRepo:       cacheRepo,
+		mediaCacheRepo:  mediaCacheRepo,
 		systemRepo:      systemRepo,
 		potTokenChecker: potTokenChecker,
 		environment:     environment,
@@ -523,19 +526,7 @@ func (s *BotService) LoadResource(groupID int64, link string) (int, bool, error)
 	}
 
 	// Check against supported patterns
-	var isSupported bool
-	for _, linkPattern := range s.environment.CommandConfiguration.SupportedLinks {
-		matched, err := regexp.MatchString(linkPattern.Pattern, link)
-		if err != nil {
-			continue
-		}
-		if matched {
-			isSupported = true
-			break
-		}
-	}
-
-	if !isSupported {
+	if !s.isSupportedLink(link) {
 		// Links that match no supported pattern are ignored silently.
 		return 0, false, nil
 	}
@@ -565,4 +556,139 @@ func (s *BotService) HandleMediaProcessFailure(groupID int64, messageID int, err
 
 func (s *BotService) sendDirectMessage(userID int64, message string) error {
 	return s.botRepo.SendDirectMessage(userID, message)
+}
+
+const (
+	inlinePlaceholderTitle  = "Download"
+	inlineCachedResultTitle = "Cached"
+)
+
+// isSupportedLink reports whether link matches at least one configured supported pattern.
+// Patterns that fail to compile are skipped.
+func (s *BotService) isSupportedLink(link string) bool {
+	for _, linkPattern := range s.environment.CommandConfiguration.SupportedLinks {
+		matched, err := regexp.MatchString(linkPattern.Pattern, link)
+		if err != nil {
+			continue
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// isValidInlineLink reports whether link is a well-formed URL that matches a supported pattern.
+func (s *BotService) isValidInlineLink(link string) bool {
+	matched, err := regexp.MatchString(core.URLRegexPattern, link)
+	if err != nil || !matched {
+		return false
+	}
+	return s.isSupportedLink(link)
+}
+
+// inlineAccessAllowed checks the cache chat, the user and the link for an inline request.
+func (s *BotService) inlineAccessAllowed(userName string, link string) bool {
+	if _, ok := core.CacheChatID(s.environment); !ok {
+		return false
+	}
+	if strings.TrimSpace(userName) == "" {
+		return false
+	}
+	isAdmin, err := s.botRepo.IsAdmin(userName)
+	if err != nil {
+		s.logger.Warn("inline: admin check failed: " + err.Error())
+		return false
+	}
+	if !isAdmin {
+		return false
+	}
+	return s.isValidInlineLink(link)
+}
+
+func (s *BotService) cachedResultKind(kind entity.CachedMediaKind) entity.InlineResultKind {
+	if kind == entity.CachedMediaKindPhoto {
+		return entity.InlineResultKindCachedPhoto
+	}
+	return entity.InlineResultKindCachedVideo
+}
+
+func (s *BotService) HandleInlineQuery(queryID string, userName string, link string) error {
+	if !s.inlineAccessAllowed(userName, link) {
+		return s.botRepo.AnswerInlineQuery(queryID, []entity.InlineResult{})
+	}
+
+	norm := core.NormalizeLink(link)
+	row, err := s.mediaCacheRepo.FindByLink(norm, core.MediaCacheTTL)
+	if err == nil && row != nil {
+		return s.botRepo.AnswerInlineQuery(queryID, []entity.InlineResult{{
+			ID:     core.InlineResultID(core.InlineResultCachedPrefix, norm),
+			Kind:   s.cachedResultKind(row.Kind),
+			Title:  inlineCachedResultTitle,
+			FileID: row.FileID,
+		}})
+	}
+	if err != nil && !errors.Is(err, repository.ErrMediaCacheMiss) {
+		s.logger.Warn("inline: cache lookup failed: " + err.Error())
+	}
+
+	return s.botRepo.AnswerInlineQuery(queryID, []entity.InlineResult{{
+		ID:          core.InlineResultID(core.InlineResultPlaceholderPrefix, norm),
+		Kind:        entity.InlineResultKindPlaceholder,
+		Title:       inlinePlaceholderTitle,
+		Description: link,
+		Text:        core.InlinePlaceholderText,
+		Link:        link,
+	}})
+}
+
+func (s *BotService) HandleInlineResultChosen(resultID string, inlineMessageID string, userName string, link string) (canProcess bool, err error) {
+	if inlineMessageID == "" {
+		return false, nil
+	}
+	if !strings.HasPrefix(resultID, core.InlineResultPlaceholderPrefix) {
+		s.logger.Warn("inline: result rejected")
+		return false, nil
+	}
+	if !s.inlineAccessAllowed(userName, link) {
+		s.logger.Warn("inline: result rejected")
+		return false, nil
+	}
+
+	norm := core.NormalizeLink(link)
+	row, findErr := s.mediaCacheRepo.FindByLink(norm, core.MediaCacheTTL)
+	if findErr == nil && row != nil {
+		if editErr := s.botRepo.EditInlineMedia(inlineMessageID, entity.InlineMedia{FileID: row.FileID, Kind: row.Kind}); editErr == nil {
+			return false, nil
+		}
+		s.logger.Warn("inline: cached edit failed, falling back to download")
+		if delErr := s.mediaCacheRepo.DeleteByLink(norm); delErr != nil {
+			s.logger.Warn("inline: stale cache delete failed: " + delErr.Error())
+		}
+		return true, nil
+	}
+	if findErr != nil && !errors.Is(findErr, repository.ErrMediaCacheMiss) {
+		s.logger.Warn("inline: cache lookup failed: " + findErr.Error())
+	}
+	return true, nil
+}
+
+func (s *BotService) HandleInlineMediaReady(inlineMessageID string, link string, fileID string, kind entity.CachedMediaKind) error {
+	norm := core.NormalizeLink(link)
+	if err := s.mediaCacheRepo.Save(&entity.CachedMedia{Link: norm, FileID: fileID, Kind: kind}); err != nil {
+		s.logger.Warn("inline: media cache save failed: " + err.Error())
+	}
+
+	editErr := s.botRepo.EditInlineMedia(inlineMessageID, entity.InlineMedia{FileID: fileID, Kind: kind})
+	if editErr != nil {
+		if textErr := s.botRepo.EditInlineText(inlineMessageID, core.InlineErrEditFailed); textErr != nil {
+			s.logger.Warn("inline: error text edit failed")
+		}
+		return editErr
+	}
+	return nil
+}
+
+func (s *BotService) HandleInlineMediaFailure(inlineMessageID string, errorMessage string) error {
+	return s.botRepo.EditInlineText(inlineMessageID, "❌ "+errorMessage)
 }

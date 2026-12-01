@@ -104,6 +104,7 @@ func TestConstructorsReturnNonNil(t *testing.T) {
 	sysRepo := src.NewSystemRepository()
 	potChecker := src.NewPOTokenChecker(cfg, lc, log)
 	taskRepo := src.NewTaskRepository(nil)
+	mediaCacheRepo := src.NewMediaCacheRepository(nil)
 	downloadRepo := src.NewMediaDownloadRepository(cfg, log)
 	uploadRepo := src.NewMediaUploadRepository(&tgbotapi.BotAPI{}, cfg)
 
@@ -116,16 +117,17 @@ func TestConstructorsReturnNonNil(t *testing.T) {
 		{"NewSystemRepository", func() any { return sysRepo }},
 		{"NewPOTokenChecker", func() any { return potChecker }},
 		{"NewTaskRepository", func() any { return taskRepo }},
+		{"NewMediaCacheRepository", func() any { return mediaCacheRepo }},
 		{"NewMediaDownloadRepository", func() any { return downloadRepo }},
 		{"NewMediaUploadRepository", func() any { return uploadRepo }},
 		{"NewBotService", func() any {
-			return src.NewBotService(botRepo, cacheRepo, sysRepo, potChecker, cfg, log)
+			return src.NewBotService(botRepo, cacheRepo, mediaCacheRepo, sysRepo, potChecker, cfg, log)
 		}},
 		{"NewMediaService", func() any {
 			return src.NewMediaService(cfg, taskRepo, downloadRepo, uploadRepo, log)
 		}},
 		{"NewBotController", func() any {
-			botSvc := src.NewBotService(botRepo, cacheRepo, sysRepo, potChecker, cfg, log)
+			botSvc := src.NewBotService(botRepo, cacheRepo, mediaCacheRepo, sysRepo, potChecker, cfg, log)
 			mediaSvc := src.NewMediaService(cfg, taskRepo, downloadRepo, uploadRepo, log)
 			return src.NewBotController(botSvc, mediaSvc, log)
 		}},

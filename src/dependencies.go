@@ -121,12 +121,16 @@ func NewPOTokenChecker(cfg env.TGDownloader, lc fx.Lifecycle, log *logger.Logger
 	return potTokenRepo.NewPOTokenChecker(cfg, lc, log)
 }
 
-func NewBotService(botRepo i.IBotRepository, cacheRepo i.IBotCacheRepository, systemRepo iSystemRepo.ISystemRepository, potTokenChecker iPotTokenRepo.IPOTokenRepository, cfg env.TGDownloader, logger *logger.Logger) service.IBotService {
-	return service.NewBotService(botRepo, cacheRepo, systemRepo, potTokenChecker, cfg, logger)
+func NewBotService(botRepo i.IBotRepository, cacheRepo i.IBotCacheRepository, mediaCacheRepo i.IMediaCacheRepository, systemRepo iSystemRepo.ISystemRepository, potTokenChecker iPotTokenRepo.IPOTokenRepository, cfg env.TGDownloader, logger *logger.Logger) service.IBotService {
+	return service.NewBotService(botRepo, cacheRepo, mediaCacheRepo, systemRepo, potTokenChecker, cfg, logger)
 }
 
 func NewTaskRepository(database *ent.Client) i.ITaskRepository {
 	return repository.NewTaskRepository(database)
+}
+
+func NewMediaCacheRepository(database *ent.Client) i.IMediaCacheRepository {
+	return repository.NewMediaCacheRepository(database)
 }
 
 func NewMediaDownloadRepository(cfg env.TGDownloader, log *logger.Logger) iMediaRepo.IMediaDownloadRepository {
