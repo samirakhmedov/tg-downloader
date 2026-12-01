@@ -21,7 +21,6 @@
       "Read(~/.aws/**)",
       "Read(~/.kube/**)",
       "Read(~/.gnupg/**)",
-      "Bash(chmod:*)",
       "Bash(chown:*)",
       "Bash(dd:*)",
       "Bash(mkfs:*)",
