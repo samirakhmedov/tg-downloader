@@ -19,5 +19,9 @@ type IBotRepository interface {
 
 	DeleteGroupMessage(chatID int64, messageID int) error
 
+	AnswerInlineQuery(queryID string, results []entity.InlineResult) error
+	EditInlineMedia(inlineMessageID string, media entity.InlineMedia) error
+	EditInlineText(inlineMessageID string, text string) error
+
 	GetChatInfo(chatID int64) (*entity.ChatInfo, error)
 }

@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"fmt"
 	"strings"
 	"tg-downloader/env"
 	"tg-downloader/src/core"
@@ -19,6 +20,9 @@ type TelegramAPI interface {
 }
 
 var _ TelegramAPI = (*tgbotapi.BotAPI)(nil)
+
+// inlineSourceButtonLabel is the label of the URL button on placeholder inline results.
+const inlineSourceButtonLabel = "Source"
 
 type BotRepository struct {
 	environment      env.TGDownloader
@@ -150,6 +154,86 @@ func (r *BotRepository) UpdateGroupMessage(chatID int64, messageID int, newText 
 func (r *BotRepository) DeleteGroupMessage(chatID int64, messageID int) error {
 	deleteConfig := tgbotapi.NewDeleteMessage(chatID, messageID)
 	_, err := r.botApi.Request(deleteConfig)
+	return err
+}
+
+// AnswerInlineQuery answers an inline query with the given results.
+// An unknown result kind returns an error before anything is sent.
+func (r *BotRepository) AnswerInlineQuery(queryID string, results []entity.InlineResult) error {
+	out := make([]interface{}, 0, len(results))
+
+	for _, result := range results {
+		converted, err := convertInlineResult(result)
+		if err != nil {
+			return err
+		}
+
+		out = append(out, converted)
+	}
+
+	_, err := r.botApi.Request(tgbotapi.InlineConfig{InlineQueryID: queryID, Results: out, IsPersonal: true, CacheTime: core.InlineCacheTimeSeconds})
+	return err
+}
+
+func convertInlineResult(result entity.InlineResult) (interface{}, error) {
+	switch result.Kind {
+	case entity.InlineResultKindPlaceholder:
+		article := tgbotapi.NewInlineQueryResultArticle(result.ID, result.Title, result.Text)
+		article.Description = result.Description
+
+		markup := tgbotapi.NewInlineKeyboardMarkup(
+			tgbotapi.NewInlineKeyboardRow(
+				tgbotapi.NewInlineKeyboardButtonURL(inlineSourceButtonLabel, result.Link),
+			),
+		)
+		article.ReplyMarkup = &markup
+
+		return article, nil
+	case entity.InlineResultKindCachedVideo:
+		video := tgbotapi.NewInlineQueryResultCachedVideo(result.ID, result.FileID, result.Title)
+		video.Description = result.Description
+
+		return video, nil
+	case entity.InlineResultKindCachedPhoto:
+		photo := tgbotapi.NewInlineQueryResultCachedPhoto(result.ID, result.FileID)
+		photo.Title = result.Title
+		photo.Description = result.Description
+
+		return photo, nil
+	default:
+		return nil, fmt.Errorf("unknown inline result kind: %q", result.Kind)
+	}
+}
+
+// EditInlineMedia replaces the media of an inline message.
+// An unknown media kind returns an error before anything is sent.
+func (r *BotRepository) EditInlineMedia(inlineMessageID string, media entity.InlineMedia) error {
+	var m interface{}
+
+	switch media.Kind {
+	case entity.CachedMediaKindVideo:
+		v := tgbotapi.NewInputMediaVideo(tgbotapi.FileID(media.FileID))
+		v.SupportsStreaming = true
+		m = v
+	case entity.CachedMediaKindPhoto:
+		m = tgbotapi.NewInputMediaPhoto(tgbotapi.FileID(media.FileID))
+	default:
+		return fmt.Errorf("unknown inline media kind: %q", media.Kind)
+	}
+
+	_, err := r.botApi.Request(tgbotapi.EditMessageMediaConfig{
+		BaseEdit: tgbotapi.BaseEdit{InlineMessageID: inlineMessageID},
+		Media:    m,
+	})
+	return err
+}
+
+// EditInlineText replaces the text of an inline message.
+func (r *BotRepository) EditInlineText(inlineMessageID string, text string) error {
+	_, err := r.botApi.Request(tgbotapi.EditMessageTextConfig{
+		BaseEdit: tgbotapi.BaseEdit{InlineMessageID: inlineMessageID},
+		Text:     text,
+	})
 	return err
 }
 
