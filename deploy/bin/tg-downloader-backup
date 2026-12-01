@@ -1,0 +1,79 @@
+#!/bin/sh
+# Daily online backup of the tg-downloader SQLite database.
+# The copy is made inside the running container with the SQLite backup API,
+# checked with PRAGMA integrity_check and streamed to the host.
+set -eu
+
+umask 077
+cd /opt/tg-downloader
+
+running=$(docker compose ps --status running --services)
+if ! printf '%s\n' "$running" | grep -qx tg-downloader; then
+    printf '%s\n' 'tg-downloader-backup: skipped, container tg-downloader is not running'
+    exit 0
+fi
+
+keep=14
+dir=/var/backups/tg-downloader
+ts=$(date -u +%Y%m%dT%H%M%SZ)
+final="$dir/database-$ts.db"
+tmp="$final.partial"
+
+install -d -m 0700 "$dir"
+trap 'rm -f -- "$tmp"' EXIT
+trap 'exit 1' INT TERM HUP
+
+snippet=$(cat <<'PY'
+import os
+import shutil
+import sqlite3
+import sys
+
+work = '/tmp/backup.db'
+leftovers = (work, work + '-wal', work + '-shm', work + '-journal')
+
+
+def cleanup():
+    for path in leftovers:
+        if os.path.exists(path):
+            os.remove(path)
+
+
+cleanup()
+try:
+    src = sqlite3.connect('file:/app/data/database.db?mode=ro', uri=True)
+    dst = sqlite3.connect(work)
+    src.backup(dst)
+    result = dst.execute('PRAGMA integrity_check').fetchone()[0]
+    src.close()
+    dst.close()
+    if result != 'ok':
+        sys.stderr.write('integrity_check failed: %s\n' % result)
+        sys.exit(1)
+    with open(work, 'rb') as copy:
+        shutil.copyfileobj(copy, sys.stdout.buffer)
+    sys.stdout.buffer.flush()
+finally:
+    cleanup()
+PY
+)
+
+docker compose exec -T --user 10001:10001 tg-downloader python3 -I -c "$snippet" > "$tmp"
+
+if [ ! -s "$tmp" ]; then
+    printf '%s\n' 'tg-downloader-backup: empty backup stream' >&2
+    exit 1
+fi
+
+chmod 0600 "$tmp"
+mv -f -- "$tmp" "$final"
+
+set -- "$dir"/database-????????T??????Z.db
+n=$#
+for f in "$@"; do
+    [ "$n" -gt "$keep" ] || break
+    rm -f -- "$f"
+    n=$((n - 1))
+done
+
+printf '%s\n' "tg-downloader-backup: wrote $final"
