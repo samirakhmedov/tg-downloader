@@ -13,7 +13,6 @@
       "Bash(su:*)",
       "Bash(curl:*)",
       "Bash(wget:*)",
-      "Bash(ssh:*)",
       "Read(./.env)",
       "Read(./.env.*)",
       "Read(./secrets/**)",
@@ -39,7 +38,6 @@
       "Bash(git push --force:*)",
       "Bash(git reset --hard:*)",
       "Bash(git clean -fd:*)",
-      "Bash(ssh:*)",
       "Bash(scp:*)",
       "Bash(rsync:*)",
       "Bash(docker run:*)",
@@ -76,7 +74,7 @@
     "ask": [
       "Bash(rm:*)"
     ],
-    "defaultMode": "acceptEdits"
+    "defaultMode": "auto"
   },
   "includeCoAuthoredBy": false,
   "gitAttribution": false,
