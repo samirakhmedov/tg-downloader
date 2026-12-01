@@ -110,3 +110,26 @@ type IgnoreCommand struct {
 }
 
 func (IgnoreCommand) isBotEvent() {}
+
+// InlineQueryReceived event for an inline query typed by a user
+type InlineQueryReceived struct {
+	QueryID  string
+	UserID   int64
+	UserName string
+	Text     string // trimmed query text
+	Link     string // supported link found in Text, empty when none
+}
+
+func (InlineQueryReceived) isBotEvent() {}
+
+// InlineResultChosen event for an inline result picked by a user
+type InlineResultChosen struct {
+	ResultID        string
+	InlineMessageID string // empty for a cached result
+	UserID          int64
+	UserName        string
+	Query           string // raw query text
+	Link            string // supported link found in the trimmed Query, empty when none
+}
+
+func (InlineResultChosen) isBotEvent() {}

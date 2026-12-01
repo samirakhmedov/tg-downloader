@@ -36,6 +36,13 @@ type UpdateToBotEventCodec struct {
 }
 
 func (c *UpdateToBotEventCodec) Convert(source tgbotapi.Update) entity.BotEvent {
+	if source.InlineQuery != nil {
+		return c.parseInlineQuery(source)
+	}
+	if source.ChosenInlineResult != nil {
+		return c.parseChosenInlineResult(source)
+	}
+
 	if source.Message == nil {
 		return nil
 	}
@@ -52,6 +59,35 @@ func (c *UpdateToBotEventCodec) Convert(source tgbotapi.Update) entity.BotEvent 
 		return c.parseGroupCommand(message, groupID, userID, userName)
 	} else {
 		return c.parseDirectCommand(messageText, userID, userName)
+	}
+}
+
+func (c *UpdateToBotEventCodec) parseInlineQuery(source tgbotapi.Update) entity.BotEvent {
+	from := source.SentFrom()
+	text := strings.TrimSpace(source.InlineQuery.Query)
+	_, link := c.containsSupportedLink(text)
+
+	return entity.InlineQueryReceived{
+		QueryID:  source.InlineQuery.ID,
+		UserID:   from.ID,
+		UserName: from.UserName,
+		Text:     text,
+		Link:     link,
+	}
+}
+
+func (c *UpdateToBotEventCodec) parseChosenInlineResult(source tgbotapi.Update) entity.BotEvent {
+	from := source.SentFrom()
+	query := source.ChosenInlineResult.Query
+	_, link := c.containsSupportedLink(strings.TrimSpace(query))
+
+	return entity.InlineResultChosen{
+		ResultID:        source.ChosenInlineResult.ResultID,
+		InlineMessageID: source.ChosenInlineResult.InlineMessageID,
+		UserID:          from.ID,
+		UserName:        from.UserName,
+		Query:           query,
+		Link:            link,
 	}
 }
 
