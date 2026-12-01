@@ -1,10 +1,10 @@
 build
 env
 go.sum
-ent
+/ent/*
 output
 database.db
 config/Config.pkl
-!ent/schema/*.go
-!ent/generate.go
+!/ent/schema/
+!/ent/generate.go
 cookies.txt
