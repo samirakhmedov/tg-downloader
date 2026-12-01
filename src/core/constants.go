@@ -1,5 +1,7 @@
 package core
 
+import "time"
+
 const (
 	DownloaderConfigPath = "config/Config.pkl"
 	DatabaseDriver       = "sqlite3"
@@ -16,8 +18,22 @@ const (
 	URLRegexPattern = `^https?://[^\s/$.?#].[^\s]*$`
 )
 
+const (
+	InlineCacheTimeSeconds        = 1
+	InlineQueueSize               = 16
+	InlineResultPlaceholderPrefix = "dl:"
+	InlineResultCachedPrefix      = "cm:"
+	InlinePlaceholderText         = "⏳ Downloading..."
+	InlineErrNotSingleMedia       = "Only a single video or photo can be sent inline."
+	InlineErrEditFailed           = "❌ Could not attach the media. Send the link again."
+
+	MediaCacheTTL = 30 * 24 * time.Hour
+)
+
 var (
 	BotAllowedUpdates = []string{
 		"message",
+		"inline_query",
+		"chosen_inline_result",
 	}
 )
